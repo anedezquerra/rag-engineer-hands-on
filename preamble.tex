@@ -1,0 +1,125 @@
+% preamble.tex — shared packages, colors, and styles.
+% Loaded once from main.tex via \input. Do not add \documentclass here.
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{graphicx}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{makeidx}
+\makeindex
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, shapes.geometric, calc, fit, backgrounds}
+
+% Shared TikZ styles for chapter diagrams (reuse preamble colors)
+\tikzset{
+    stage/.style={
+        rectangle, rounded corners, draw=primary, thick,
+        fill=backcolour, text=black, align=center,
+        minimum width=2.4cm, minimum height=1cm, font=\small
+    },
+    store/.style={
+        cylinder, shape aspect=0.25, draw=primary, thick,
+        fill=backcolour, shape border rotate=90,
+        align=center, minimum width=1.8cm, minimum height=1.3cm, font=\small
+    },
+    doc/.style={
+        rectangle, draw=codegray, thick, fill=white,
+        align=center, minimum width=1.6cm, minimum height=0.8cm, font=\footnotesize
+    },
+    note/.style={font=\footnotesize\itshape, text=codegray},
+    arrow/.style={-{Stealth[length=2.5mm]}, draw=primary, thick},
+    biarrow/.style={{Stealth[length=2mm]}-{Stealth[length=2mm]}, draw=codegray, thick}
+}
+
+% Colors
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.96,0.96,0.96}
+\definecolor{primary}{rgb}{0.0, 0.3, 0.6}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=primary,
+    citecolor=primary,
+    filecolor=magenta,
+    urlcolor=primary,
+    bookmarksnumbered=true,
+    bookmarksopen=true,
+    pdftitle={Mastering Retrieval-Augmented Generation (RAG) in Python},
+    pdfauthor={PhD Aned Esquerra Arguelles},
+    pdfsubject={A Comprehensive, Hands-On Academic Guide to Senior RAG Development},
+    pdfkeywords={RAG, Retrieval-Augmented Generation, LLM, Python, LangChain, embeddings, vector search, Graph RAG, Agentic RAG, evaluation},
+}
+
+% Code Listing Style
+\lstdefinestyle{pystyle}{
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=left,
+    numbersep=5pt,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    tabsize=4,
+    language=Python
+}
+\lstset{style=pystyle}
+
+% Chapter Styling
+\titleformat{\chapter}[display]
+  {\normalfont\bfseries\color{primary}}{\chaptertitlename\ \thechapter}{20pt}{\Huge}
+
+% ---------------------------------------------------------------------------
+% Pedagogical callout boxes (reuse across every chapter for a consistent,
+% scannable learning experience). All build on the shared color palette.
+% ---------------------------------------------------------------------------
+\newtcolorbox{objectives}{
+    breakable, colback=primary!5, colframe=primary, arc=2pt,
+    left=6pt, right=6pt, top=4pt, bottom=4pt,
+    title={\textbf{Learning Objectives}}, fonttitle=\bfseries\color{white}
+}
+\newtcolorbox{keyterms}{
+    breakable, colback=backcolour, colframe=codegray, arc=2pt,
+    left=6pt, right=6pt, top=4pt, bottom=4pt,
+    title={\textbf{Key Terms}}, fonttitle=\bfseries\color{white}
+}
+\newtcolorbox{definitionbox}{
+    breakable, colback=backcolour, colframe=primary, arc=2pt,
+    left=6pt, right=6pt, top=4pt, bottom=4pt,
+    title={\textbf{Definition}}, fonttitle=\bfseries\color{white}
+}
+\newtcolorbox{notebox}{
+    breakable, colback=blue!4, colframe=blue!45!black, arc=2pt,
+    left=6pt, right=6pt, top=4pt, bottom=4pt,
+    title={\textbf{Note}}, fonttitle=\bfseries\color{white}
+}
+\newtcolorbox{tipbox}{
+    breakable, colback=green!4, colframe=green!45!black, arc=2pt,
+    left=6pt, right=6pt, top=4pt, bottom=4pt,
+    title={\textbf{Tip}}, fonttitle=\bfseries\color{white}
+}
+\newtcolorbox{pitfall}{
+    breakable, colback=red!4, colframe=red!60!black, arc=2pt,
+    left=6pt, right=6pt, top=4pt, bottom=4pt,
+    title={\textbf{Common Pitfall}}, fonttitle=\bfseries\color{white}
+}

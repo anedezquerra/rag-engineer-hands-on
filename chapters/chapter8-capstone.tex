@@ -1,0 +1,118 @@
+\chapter{Capstone Project: A Portfolio-Ready RAG Assistant}
+\index{capstone project}\index{DocuMind}%
+\begin{objectives}
+\begin{itemize}
+    \item Integrate ingestion, advanced retrieval, grounded generation, and evaluation into one coherent system.
+    \item Ship the project in thin vertical slices, each leaving a demonstrable result.
+    \item Justify every design choice with a measured before/after comparison, not intuition.
+    \item Package and present the work so a reviewer can grasp its architecture, trade-offs, and results in minutes.
+\end{itemize}
+\end{objectives}
+This capstone consolidates every technique in the book into a single, presentable project. It is scoped to be ambitious enough to demonstrate senior-level skill on a portfolio, yet bounded enough to finish. Treat this chapter as a specification: the deliverables, architecture, milestones, and evaluation are the assignment; the implementation is yours.
+
+\section{The Brief}
+\textbf{Goal:} Build \textbf{``DocuMind''}, a production-style question-answering assistant over a document collection of your choice (e.g., a company handbook, a set of research papers, or open government reports). It must retrieve accurately, answer faithfully with citations, converse across turns, and report its own quality metrics.
+
+\textbf{Why this makes a strong portfolio piece:} it exercises data ingestion, retrieval engineering, prompt design, evaluation, and a shippable interface---the full stack a RAG engineer owns---and it produces artifacts (a demo, metrics, and a written README) that a reviewer can inspect in minutes.
+
+\section{Functional Requirements}
+\begin{itemize}
+    \item \textbf{Ingestion:} load a heterogeneous corpus (PDF + Markdown/HTML), preserving source and page metadata.
+    \item \textbf{Advanced retrieval:} hybrid search (dense + BM25) with a re-ranking stage (Chapters 3--4).
+    \item \textbf{Grounded generation:} answers must cite their sources and refuse when evidence is absent.
+    \item \textbf{Conversation:} history-aware retrieval so follow-up questions work.
+    \item \textbf{Evaluation:} an automated Ragas run (faithfulness, answer relevance, context precision/recall) on a small labeled question set (Chapter 7).
+    \item \textbf{Interface:} a chat UI (or REST API) that streams answers and shows citations.
+\end{itemize}
+
+\section{Reference Architecture}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.5cm and 1.5cm, every node/.style={font=\footnotesize}]
+    % Ingestion (top, left to right)
+    \node[doc] (raw) {Corpus\\(PDF/MD)};
+    \node[stage, right=of raw] (parse) {Parse +\\chunk};
+    \node[stage, right=of parse] (embed) {Embed};
+    \node[store, right=of embed] (vs) {Hybrid\\index};
+    % Serving (bottom, right to left -- U shape)
+    \node[stage, below=2cm of vs] (retr) {Retrieve\\+ re-rank};
+    \node[stage, left=of retr] (gen) {Generate\\+ cite};
+    \node[stage, left=of gen, fill=codegreen!12] (eval) {Evaluate\\(Ragas)};
+    \node[doc, left=of eval] (ui) {Chat UI /\\API};
+    \node[doc, right=of retr] (user) {User query\\(+ history)};
+    \draw[arrow] (raw) -- (parse);
+    \draw[arrow] (parse) -- (embed);
+    \draw[arrow] (embed) -- (vs);
+    \draw[arrow] (vs) -- node[note, right]{top candidates} (retr);
+    \draw[arrow] (user) -- (retr);
+    \draw[arrow] (retr) -- (gen);
+    \draw[arrow] (gen) -- (eval);
+    \draw[arrow] (eval) -- (ui);
+    \node[note, left=0.3cm of raw] {\shortstack[r]{Offline\\ingestion}};
+    \node[note, left=0.3cm of ui] {\shortstack[r]{Online\\serving}};
+\end{tikzpicture}
+\caption{DocuMind reference architecture: an offline ingestion path feeds a hybrid index; the online path retrieves, re-ranks, generates cited answers, and continuously evaluates them.}
+\end{figure}
+
+\section{Suggested Milestones}
+Ship in thin vertical slices---each milestone should leave you with something demonstrable.
+\begin{enumerate}
+    \item \textbf{Baseline (Ch.\ 1):} naive RAG over the corpus with persisted index and citations. Demonstrable end to end.
+    \item \textbf{Better chunks (Ch.\ 2):} switch to semantic or parent-child chunking; compare retrieval quality against the baseline.
+    \item \textbf{Query understanding (Ch.\ 3):} add multi-query/HyDE and routing if your corpus has distinct domains.
+    \item \textbf{Hybrid + re-rank (Ch.\ 4):} combine BM25 and dense retrieval, then re-rank; measure the lift.
+    \item \textbf{Optional depth (Ch.\ 5--6):} add a Graph RAG index for multi-hop questions or an agentic self-correction loop.
+    \item \textbf{Evaluation harness (Ch.\ 7):} build a labeled question set and automate a Ragas report on every change.
+    \item \textbf{Interface + polish:} streaming chat UI, source display, and a written README.
+\end{enumerate}
+
+\section{Evaluation Rubric}
+Grade yourself as an interviewer would. A strong submission shows \emph{measured} improvement, not just features.
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{4cm}p{8.5cm}@{}}
+\toprule
+\textbf{Dimension} & \textbf{What ``excellent'' looks like} \\
+\midrule
+Retrieval quality & Hybrid + re-ranking with reported context precision/recall gains over baseline. \\
+Faithfulness & Answers cite sources; refuses when unsupported; measured with Ragas. \\
+Engineering & Modular, configurable components; index persisted; secrets in env vars. \\
+Evaluation rigor & A labeled set and a repeatable metrics report drive every design choice. \\
+Communication & README explains architecture, trade-offs, and results with a demo. \\
+\bottomrule
+\end{tabular}
+\caption{Capstone self-assessment rubric.}
+\end{table}
+
+\section{Deliverables and Presentation}
+Package the project so a reviewer can understand it without running it:
+\begin{itemize}
+    \item \textbf{Repository:} clean structure, pinned \texttt{requirements.txt}, and a \texttt{.env.example} (never commit real keys).
+    \item \textbf{README:} the architecture diagram above, setup steps, a short design-decision log (what you tried and why), and a results table with before/after metrics.
+    \item \textbf{Demo:} a short screen recording or hosted link, plus 3--4 example question/answer pairs showing citations and a graceful ``I don't know''.
+    \item \textbf{Evaluation report:} the Ragas scores across milestones, so the improvement curve is visible.
+    \item \textbf{Talking points:} be ready to explain your chunking choice, why hybrid search helped, and how you would scale to millions of documents---exactly the interview questions from Chapter 1.
+\end{itemize}
+
+\section{Stretch Goals}
+For candidates targeting the most senior roles:
+\begin{itemize}
+    \item Multi-modal ingestion (tables and images) with a multi-modal embedding space.
+    \item An agentic loop that rewrites weak queries and falls back to web search (Corrective RAG).
+    \item Latency and cost dashboards, caching of embeddings and answers, and load testing.
+    \item Access control and per-document permissions so retrieval respects user scope.
+\end{itemize}
+
+\begin{pitfall}
+\textbf{Feature checklist without measurement.} The most common capstone failure is stacking techniques (graph, agent, re-ranking) without showing that each one helped. A reviewer trusts a modest system with a clear before/after metrics table far more than a feature-rich one with no evidence. Add complexity only when your evaluation harness proves a lift.
+\end{pitfall}
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item The capstone is judged on \emph{measured} improvement and clear communication, not feature count.
+    \item Build in thin vertical slices so you always have a demonstrable, end-to-end system.
+    \item Grounded, cited answers with a graceful ``I don't know'' signal engineering maturity.
+    \item A labeled evaluation set and a repeatable metrics report should drive every design decision.
+    \item Package the repository, README, demo, and evaluation report so the work speaks for itself in an interview.
+\end{itemize}

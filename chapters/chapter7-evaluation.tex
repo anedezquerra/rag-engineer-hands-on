@@ -1,0 +1,202 @@
+\chapter{Evaluating RAG Systems}
+\index{evaluation}\index{faithfulness}\index{answer relevance}%
+\index{context precision}\index{context recall}\index{Ragas}\index{TruLens}%
+\begin{objectives}
+\begin{itemize}
+    \item Separate retrieval metrics (context precision/recall) from generation metrics (faithfulness, answer relevance).
+    \item Build evaluation pipelines with Ragas and TruLens on a labeled dataset.
+    \item Use measurements to localize failures to the retriever or the generator.
+    \item Establish a repeatable evaluation loop so changes are validated, not guessed.
+\end{itemize}
+\end{objectives}
+\section{Ragas framework \& TruLens}
+A Senior RAG developer must quantify performance. Evaluation metrics include:
+\begin{itemize}
+    \item \textbf{Faithfulness:} Is the answer grounded in the retrieved context? (No hallucinations).
+    \item \textbf{Answer Relevance:} Does the answer address the actual question?
+    \item \textbf{Context Precision \& Recall:} Did we retrieve the right chunks?
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[every node/.style={font=\footnotesize}]
+    \node[stage, fill=codepurple!12] (q) at (0,0) {Query};
+    \node[stage, fill=primary!12] (c) at (5,0) {Context};
+    \node[stage, fill=codegreen!12] (a) at (2.5,-3.2) {Answer};
+    \draw[biarrow] (q) -- node[note, above]{context precision / recall} (c);
+    \draw[biarrow] (c) -- node[note, right, xshift=2pt]{faithfulness} (a);
+    \draw[biarrow] (q) -- node[note, left, xshift=-2pt]{answer relevance} (a);
+\end{tikzpicture}
+\caption{The ``RAG triad''. Each metric measures one edge: retrieval quality (query$\leftrightarrow$context), grounding (context$\leftrightarrow$answer), and usefulness (query$\leftrightarrow$answer).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.1cm and 1.5cm, every node/.style={font=\footnotesize}]
+    \node[doc] (ds) {Labeled\\test set};
+    \node[stage, right=of ds] (run) {Run RAG\\pipeline};
+    \node[stage, right=of run, fill=primary!12] (score) {Score\\(Ragas)};
+    \node[doc, right=of score] (report) {Metrics\\report};
+    \node[stage, below=1.3cm of score, fill=backcolour] (fix) {Change a\\component};
+    \draw[arrow] (ds) -- (run);
+    \draw[arrow] (run) -- (score);
+    \draw[arrow] (score) -- (report);
+    \draw[arrow] (report) |- (fix);
+    \draw[arrow] (fix) -| (run);
+\end{tikzpicture}
+\caption{Evaluation is a loop: measure on a fixed test set, change one component, and re-measure to confirm the change helped.}
+\end{figure}
+
+\section{Mini-Project 7.1: Evaluation Pipeline using Ragas}
+\textbf{Objective:} Score the outputs of your baseline RAG system on a standardized dataset.
+
+\begin{lstlisting}
+from datasets import Dataset
+from ragas import evaluate
+from ragas.metrics import faithfulness, answer_relevancy, context_precision, context_recall
+
+data = {
+    "question": ["What is the capital of France?"],
+    "answer": ["Paris is the capital of France."],
+    "contexts": [["France is a country in Western Europe. Its capital is Paris."]],
+    "ground_truth": ["Paris"]
+}
+dataset = Dataset.from_dict(data)
+
+result = evaluate(
+    dataset,
+    metrics=[context_precision, faithfulness, answer_relevancy, context_recall]
+)
+print(result)
+\end{lstlisting}
+
+\section{The Python Toolchain and Prerequisites}
+Evaluation adds measurement libraries and, crucially, a discipline: change nothing without measuring it.
+
+\subsection{Prerequisites}
+\begin{itemize}
+    \item \textbf{Metric literacy:} understand precision vs.\ recall and what faithfulness and answer relevance mean, so you interpret scores correctly.
+    \item \textbf{A labeled dataset:} questions with ground-truth answers and/or reference contexts; without labels most metrics are unavailable.
+    \item \textbf{LLM-as-judge concept:} many RAG metrics are computed by an LLM grading outputs---know its biases and variance.
+    \item \textbf{A pipeline to evaluate:} you need the outputs (question, answer, contexts, ground\_truth) from Chapters 1--6.
+\end{itemize}
+
+\subsection{Library-by-Library Reference}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{3.2cm}p{4.6cm}p{4.1cm}@{}}
+\toprule
+\textbf{Library} & \textbf{Role in this chapter} & \textbf{Alternatives} \\
+\midrule
+\texttt{ragas} & RAG-specific metrics + synthetic test generation & TruLens, DeepEval, promptfoo \\
+\texttt{datasets} & holds the evaluation set as a \texttt{Dataset} & \texttt{pandas} DataFrame \\
+\texttt{langchain} & wraps the LLM/embeddings the judges use & direct provider SDKs \\
+\texttt{pandas} & inspect and aggregate per-sample scores & polars, plain dicts \\
+\bottomrule
+\end{tabular}
+\caption{Chapter 7 toolchain.}
+\end{table}
+
+\textbf{Ragas} computes the RAG triad without always needing ground truth (faithfulness and answer relevance are reference-free; context precision/recall benefit from labels). \emph{Alternatives:} \textbf{TruLens} (feedback functions + tracing dashboards), \textbf{DeepEval} (pytest-style assertions), or \textbf{promptfoo} (config-driven evals). \textbf{\texttt{datasets}} standardizes the input schema (\texttt{question}, \texttt{answer}, \texttt{contexts}, \texttt{ground\_truth}); a \texttt{pandas} DataFrame works too. Most metrics call an LLM judge, so pin the judge model for comparable scores over time.
+
+\section{Further Mini-Projects}
+Mini-Project 7.1 scores a hand-built set. These extensions make evaluation scalable and continuous.
+
+\subsection{Mini-Project 7.2: Synthetic Test-Set Generation}
+\textbf{Objective:} Auto-generate a diverse question/ground-truth set from your documents instead of writing them by hand.
+\begin{lstlisting}
+from ragas.testset import TestsetGenerator
+
+generator = TestsetGenerator.from_langchain(generator_llm=llm, embeddings=OpenAIEmbeddings())
+testset = generator.generate_with_langchain_docs(docs, testset_size=30)
+testset.to_pandas().to_csv("eval_set.csv", index=False)
+\end{lstlisting}
+\textbf{Key idea:} a synthetic set bootstraps evaluation in minutes; curate and correct it, then treat it as a fixed benchmark.
+
+\subsection{Mini-Project 7.3: Isolating Retrieval Quality}
+\textbf{Objective:} Score only the retriever (context precision/recall) to decide whether failures are retrieval or generation.
+\begin{lstlisting}
+from ragas.metrics import context_precision, context_recall
+
+retrieval_result = evaluate(dataset, metrics=[context_precision, context_recall])
+print(retrieval_result)  # low here => fix chunking/embeddings/hybrid, not the prompt
+\end{lstlisting}
+\textbf{Key idea:} separating retrieval from generation metrics tells you \emph{where} to spend effort.
+
+\subsection{Mini-Project 7.4: Answer Correctness Against Ground Truth}
+\textbf{Objective:} Measure how close answers are to reference answers, combining semantic and factual similarity.
+\begin{lstlisting}
+from ragas.metrics import answer_correctness
+
+result = evaluate(dataset, metrics=[answer_correctness])
+result.to_pandas().sort_values("answer_correctness").head()  # inspect worst cases
+\end{lstlisting}
+\textbf{Key idea:} always read the worst-scoring samples---aggregate numbers hide the actionable failures.
+
+\subsection{Mini-Project 7.5: A Custom LLM-as-Judge Metric}
+\textbf{Objective:} Encode a domain rule (e.g., ``must cite a policy number'') as a bespoke metric.
+\begin{lstlisting}
+def cites_policy(sample) -> float:
+    verdict = llm.invoke(
+        f"Does this answer cite a policy number? Reply yes/no.\n{sample['answer']}"
+    ).content.strip().lower()
+    return 1.0 if verdict.startswith("yes") else 0.0
+
+scores = [cites_policy(row) for row in dataset]
+print("policy-citation rate:", sum(scores) / len(scores))
+\end{lstlisting}
+\textbf{Key idea:} standard metrics rarely capture domain requirements---encode yours explicitly.
+
+\subsection{Mini-Project 7.6: A CI Regression Gate}
+\textbf{Objective:} Fail the build when a change drops faithfulness below a threshold, preventing silent quality regressions.
+\begin{lstlisting}
+import sys
+
+result = evaluate(dataset, metrics=[faithfulness, answer_relevancy])
+if result["faithfulness"] < 0.85:
+    print(f"Quality gate failed: faithfulness={result['faithfulness']:.2f}")
+    sys.exit(1)  # non-zero exit fails the CI job
+\end{lstlisting}
+\textbf{Key idea:} evaluation only protects you if it runs automatically on every change.
+
+\section{Interview Q\&A: Solidify Your Understanding}
+\subsection{Evaluating RAG}
+\begin{enumerate}
+    \item \textbf{Q: Name the ``RAG triad'' and what each metric captures.}\\
+    A: Context precision/recall (did we retrieve the right chunks?), faithfulness (is the answer grounded in that context?), and answer relevance (does it address the question?). Together they cover retrieval, grounding, and usefulness.
+    \item \textbf{Q: An answer scores low on faithfulness but high on relevance---what does that mean?}\\
+    A: The answer is on-topic but not supported by the retrieved context---likely hallucination or reliance on parametric memory. Fix with stricter prompting or better retrieval.
+    \item \textbf{Q: Which metrics need ground truth and which do not?}\\
+    A: Faithfulness and answer relevance are largely reference-free; context recall and answer correctness need reference contexts/answers. This shapes how you build your test set.
+    \item \textbf{Q: Why isolate retrieval metrics from generation metrics?}\\
+    A: They localize the fault. Low context recall means fix the retriever (chunking, embeddings, hybrid search); good context but bad answer means fix the prompt or model.
+    \item \textbf{Q: What are the pitfalls of LLM-as-judge evaluation?}\\
+    A: Judge bias, variance run-to-run, sensitivity to prompt wording, and cost. Mitigate by pinning the judge model, averaging, and validating against human labels on a sample.
+    \item \textbf{Q: How do you prevent quality regressions in production?}\\
+    A: Keep a fixed labeled test set and run it in CI on every change, gating merges on metric thresholds---evaluation must be automatic, not ad hoc.
+    \item \textbf{Q: How do you build a good evaluation set quickly?}\\
+    A: Generate a synthetic set from your documents (e.g., Ragas TestsetGenerator), then curate it for correctness and coverage of edge cases before freezing it as a benchmark.
+\end{enumerate}
+
+\begin{pitfall}
+\textbf{Trusting the LLM judge blindly.} Metrics like faithfulness are often computed by an LLM, which can be biased or inconsistent. Calibrate the judge against a small human-labeled set, fix the judge model and prompt, and report metrics as trends rather than absolute truth.
+\end{pitfall}
+
+\section{Further Reading}
+Ragas~\cite{es2023ragas} provides a reference-free framework for evaluating retrieval and generation quality, and is a practical starting point for automated RAG evaluation.
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item Measure the RAG triad: retrieval quality, faithfulness, and answer relevance.
+    \item Separate retrieval from generation metrics to know where to fix.
+    \item LLM-as-judge is powerful but noisy---pin the judge, average, and spot-check against humans.
+    \item Evaluation delivers value only when automated: synthetic sets bootstrap it, CI gates protect it.
+\end{itemize}
+
+\section{Exercises}
+\begin{enumerate}
+    \item \textbf{(Conceptual)} Distinguish retrieval metrics from generation metrics, giving one example failure that each is designed to catch.
+    \item \textbf{(Practical)} Compute faithfulness and answer relevance on five labeled examples with Ragas, then explain why the LLM judge should be calibrated against human labels.
+    \item \textbf{(Design)} Design a minimal continuous-evaluation loop that runs in CI and alerts on metric regressions.
+\end{enumerate}

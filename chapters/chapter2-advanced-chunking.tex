@@ -1,0 +1,231 @@
+\chapter{Advanced Chunking \& Document Parsing}
+\index{chunking}\index{semantic chunking}\index{structural chunking}%
+\index{parent-child retrieval}\index{metadata filtering}\index{token}%
+\begin{objectives}
+\begin{itemize}
+    \item Diagnose why fixed-size chunking breaks semantic boundaries and hurts retrieval.
+    \item Apply semantic, structural, and parent-child (hierarchical) chunking strategies.
+    \item Choose a chunking approach based on document structure and downstream retrieval needs.
+    \item Measure the retrieval impact of a chunking change rather than guessing.
+\end{itemize}
+\end{objectives}
+\section{Beyond Fixed-Size Chunking}
+Standard chunking often breaks semantic boundaries. Advanced RAG requires context-aware chunking:
+\begin{itemize}
+    \item \textbf{Semantic Chunking:} Splits text based on sudden shifts in embedding cosine distance.
+    \item \textbf{Structural Chunking:} Parses markdown, HTML, or LaTeX to preserve tables, headers, and lists.
+    \item \textbf{Parent-Child (Hierarchical) Chunking:} Retrieves small chunks for precision but passes the larger parent document to the LLM for context.
+\end{itemize}
+
+\subsection*{A Progressive Roadmap for This Chapter}
+Rather than treat these strategies as isolated tricks, work through them as a single progression. Each step builds on the previous one and maps to a section or mini-project below:
+\begin{enumerate}
+    \item \textbf{Solidify prerequisites} --- embeddings and cosine distance, document structure, and the precision-vs-context trade-off (see \emph{The Python Toolchain and Prerequisites}).
+    \item \textbf{Set up the advanced toolchain} --- add structure- and meaning-aware splitting libraries (\emph{Library-by-Library Reference}).
+    \item \textbf{Establish a token-accurate baseline} --- size chunks by tokens, not characters (Mini-Project 2.4).
+    \item \textbf{Implement context-aware splitting} --- semantic and structural strategies (Mini-Projects 2.2 and 2.3).
+    \item \textbf{Master hierarchical retrieval} --- decouple the matching unit from the generation unit (Mini-Project 2.1).
+    \item \textbf{Filter and evaluate} --- metadata-filtered retrieval and a measured strategy bake-off (Mini-Projects 2.5 and 2.6).
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1cm and 1.4cm, every node/.style={font=\footnotesize}]
+    \node[doc] (q) {Query};
+    \node[store, right=of q] (child) {Child\\index};
+    \node[doc, right=of child] (match) {Matched\\child chunk};
+    \node[stage, right=of match, fill=primary!12] (parent) {Parent\\document};
+    \node[stage, right=of parent] (llm) {LLM};
+    \draw[arrow] (q) -- (child);
+    \draw[arrow] (child) -- node[note, above]{precise} (match);
+    \draw[arrow] (match) -- node[note, above]{look up} (parent);
+    \draw[arrow] (parent) -- node[note, above]{full context} (llm);
+\end{tikzpicture}
+\caption{Parent-child retrieval: match on small, precise child chunks but feed the larger parent to the LLM for context.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=1cm, y=1cm, every node/.style={font=\scriptsize}]
+    % Fixed-size cuts (ignore meaning)
+    \draw[draw=codegray, thick, fill=white] (0,0) rectangle (10,0.8);
+    \foreach \x in {2,4,6,8} \draw[codepurple, very thick, dashed] (\x,-0.1) -- (\x,0.9);
+    \node[note] at (-0.5,0.4) {Fixed};
+    % Semantic cuts (follow topic shifts)
+    \draw[draw=codegray, thick, fill=white] (0,-1.6) rectangle (10,-0.8);
+    \foreach \x in {1.5,5,7.5} \draw[codegreen, very thick] (\x,-1.7) -- (\x,-0.7);
+    \node[note] at (-0.4,-1.2) {Semantic};
+    \node[note, text=codegreen] at (5,-2.2) {green cuts fall on topic boundaries, not arbitrary offsets};
+\end{tikzpicture}
+\caption{Fixed-size splitting cuts at regular offsets (purple), often mid-idea; semantic splitting cuts where the embedding signal shifts (green).}
+\end{figure}
+
+\section{Mini-Project 2.1: Hierarchical Document Retriever}
+\textbf{Objective:} Implement a Parent Document Retriever to solve the precision vs. context trade-off.
+
+\subsection*{Python Implementation}
+\begin{lstlisting}
+from langchain.storage import InMemoryStore
+from langchain.retrievers import ParentDocumentRetriever
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_community.vectorstores import Chroma
+
+# Define child and parent splitters
+parent_splitter = RecursiveCharacterTextSplitter(chunk_size=2000, chunk_overlap=0)
+child_splitter = RecursiveCharacterTextSplitter(chunk_size=400, chunk_overlap=50)
+
+# Vectorstore for child chunks, Docstore for parent chunks
+vectorstore = Chroma(collection_name="split_parents", embedding_function=OpenAIEmbeddings())
+store = InMemoryStore()
+
+retriever = ParentDocumentRetriever(
+    vectorstore=vectorstore,
+    docstore=store,
+    child_splitter=child_splitter,
+    parent_splitter=parent_splitter,
+)
+
+# Add documents
+retriever.add_documents(docs)
+
+# Retrieval returns the large parent chunk associated with the matched child chunk
+retrieved_docs = retriever.invoke("What is the penalty for late submission?")
+\end{lstlisting}
+
+\section{The Python Toolchain and Prerequisites}
+This chapter builds on the Chapter 1 stack and adds tooling for structure- and meaning-aware splitting.
+
+\subsection{Prerequisites}
+\begin{itemize}
+    \item \textbf{Chapter 1 completed:} you should already have a working naive pipeline and understand embeddings and cosine distance---semantic chunking is defined in terms of them.
+    \item \textbf{Document structure:} basic familiarity with Markdown/HTML markup, since structural splitting keys off headers, lists, and tables.
+    \item \textbf{The precision/context trade-off:} the core motivation for hierarchical retrieval; be able to articulate why small chunks retrieve well but answer poorly.
+\end{itemize}
+
+\subsection{Library-by-Library Reference}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{3.4cm}p{4.4cm}p{4.1cm}@{}}
+\toprule
+\textbf{Library} & \textbf{Role in this chapter} & \textbf{Alternatives} \\
+\midrule
+\texttt{langchain-experimental} & \texttt{SemanticChunker} for embedding-based splits & custom breakpoint logic \\
+\texttt{langchain-text-splitters} & \texttt{MarkdownHeaderTextSplitter}, token splitters & spaCy, NLTK, semantic-text-splitter \\
+\texttt{langchain} & \texttt{ParentDocumentRetriever}, \texttt{InMemoryStore} & custom parent lookup \\
+\texttt{langchain-chroma} / \texttt{chromadb} & persistent child-chunk vector store & FAISS, Qdrant, Weaviate \\
+\texttt{unstructured} & layout-aware parsing of mixed documents & PyMuPDF, pdfplumber, BeautifulSoup \\
+\texttt{tiktoken} & token-accurate chunk sizing & HuggingFace tokenizers \\
+\bottomrule
+\end{tabular}
+\caption{Chapter 2 additions to the toolchain.}
+\end{table}
+
+\textbf{\texttt{langchain-experimental}} hosts \texttt{SemanticChunker}, which places boundaries where consecutive-sentence embedding distance spikes. \emph{Why:} it keeps semantically coherent text together. \emph{Alternative:} implement the breakpoint heuristic yourself over any embedding model. \textbf{\texttt{unstructured}} parses PDFs, HTML, and Office files into typed elements (title, list, table). \emph{Why:} structural chunking needs to know what is a heading versus a table. \emph{Alternatives:} \texttt{PyMuPDF}, \texttt{pdfplumber}, or \texttt{BeautifulSoup} for HTML. \textbf{Chroma} persists the child index so hierarchical retrieval survives restarts; \emph{alternatives} are any vector store with a companion document store.
+
+\section{Further Mini-Projects}
+Mini-Project 2.1 handles hierarchy. The extensions below add the other advanced-chunking strategies.
+
+\subsection{Mini-Project 2.2: Semantic Chunking}
+\textbf{Objective:} Replace fixed-size splitting with boundaries driven by embedding distance, so each chunk holds one coherent idea.
+\begin{lstlisting}
+# pip install langchain-experimental
+from langchain_experimental.text_splitter import SemanticChunker
+from langchain_openai import OpenAIEmbeddings
+
+splitter = SemanticChunker(
+    OpenAIEmbeddings(),
+    breakpoint_threshold_type="percentile",  # split at the 95th percentile of distance
+)
+semantic_chunks = splitter.split_documents(docs)
+\end{lstlisting}
+\textbf{Key idea:} boundaries follow meaning, not character counts, reducing the ``fact split across two chunks'' failure.
+
+\subsection{Mini-Project 2.3: Structure-Aware Markdown Splitting}
+\textbf{Objective:} Preserve document hierarchy by splitting on headers and attaching the header path as metadata.
+\begin{lstlisting}
+from langchain_text_splitters import MarkdownHeaderTextSplitter
+
+headers = [("#", "h1"), ("##", "h2"), ("###", "h3")]
+md_splitter = MarkdownHeaderTextSplitter(headers_to_split_on=headers)
+chunks = md_splitter.split_text(markdown_document)
+# each chunk carries {"h1": ..., "h2": ...} metadata for citation and filtering
+\end{lstlisting}
+\textbf{Key idea:} structure is signal. Keeping the header path lets you cite ``Section 3.2'' and filter retrieval by section.
+
+\subsection{Mini-Project 2.4: Token-Accurate Chunking}
+\textbf{Objective:} Size chunks by tokens (what the model actually counts) rather than characters, preventing context-window overflow.
+\begin{lstlisting}
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+    encoding_name="cl100k_base", chunk_size=256, chunk_overlap=32,
+)
+token_chunks = splitter.split_documents(docs)
+\end{lstlisting}
+\textbf{Key idea:} character length is a poor proxy for token length; token-based sizing makes chunk budgets exact.
+
+\subsection{Mini-Project 2.5: Metadata-Filtered Retrieval}
+\textbf{Objective:} Combine semantic search with hard metadata filters (department, date, section) for precise, permissioned retrieval.
+\begin{lstlisting}
+retriever = vectorstore.as_retriever(
+    search_kwargs={"k": 4, "filter": {"department": "HR"}}
+)
+docs = retriever.invoke("What is the parental leave policy?")
+\end{lstlisting}
+\textbf{Key idea:} metadata filtering narrows the search space before similarity ranking---faster, safer, and more precise than embeddings alone.
+
+\subsection{Mini-Project 2.6: A Chunking-Strategy Bake-Off}
+\textbf{Objective:} Quantify which strategy actually helps by measuring retrieval hit-rate on a labeled question set.
+\begin{lstlisting}
+def hit_rate(retriever, qa_pairs):
+    hits = 0
+    for question, expected_source in qa_pairs:
+        got = retriever.invoke(question)
+        if any(expected_source in d.page_content for d in got):
+            hits += 1
+    return hits / len(qa_pairs)
+
+for name, r in {"fixed": fixed_r, "semantic": sem_r, "parent": parent_r}.items():
+    print(name, round(hit_rate(r, labeled_pairs), 3))
+\end{lstlisting}
+\textbf{Key idea:} never choose a chunking strategy by intuition---measure it. The winner varies by corpus.
+
+\section{Interview Q\&A: Solidify Your Understanding}
+\subsection{Chunking Strategy}
+\begin{enumerate}
+    \item \textbf{Q: Why is fixed-size chunking a poor default for real documents?}\\
+    A: It cuts on character offsets, ignoring meaning, so it routinely splits a fact from its context and dilutes embeddings. It is fast and simple, which is why it is the baseline, but semantic or structural splitting usually retrieves better.
+    \item \textbf{Q: Explain the precision vs.\ context trade-off and how parent-child retrieval resolves it.}\\
+    A: Small chunks match queries precisely but lack context for the LLM; large chunks give context but match imprecisely. Parent-child indexes small children for matching yet returns their larger parent for generation---getting both.
+    \item \textbf{Q: How does semantic chunking decide where to split?}\\
+    A: It embeds sentences and places a boundary where the distance between consecutive sentences exceeds a threshold (e.g., a percentile), i.e., where the topic shifts.
+    \item \textbf{Q: Why measure chunk size in tokens, not characters?}\\
+    A: Models bill and bound context by tokens; characters-per-token varies by language and content, so character sizing risks silent context overflow or wasted budget.
+    \item \textbf{Q: When does structural (Markdown/HTML) chunking beat semantic chunking?}\\
+    A: On well-structured documents where headers, lists, and tables carry meaning---preserving that structure and its metadata enables section-level citation and filtering that pure semantic splitting loses.
+    \item \textbf{Q: How would you prove a new chunking strategy is better?}\\
+    A: Build a labeled question/source set and compare retrieval hit-rate or context recall across strategies; adopt the one with the measured lift on your corpus.
+\end{enumerate}
+
+\begin{pitfall}
+\textbf{Chunking theatre.} Reaching for semantic or hierarchical chunking on a corpus where fixed-size splitting already retrieves well adds cost and complexity for no measured gain. Run the bake-off (Mini-Project 2.6) first; adopt the fancy strategy only if it wins on your data.
+\end{pitfall}
+
+\section{Further Reading}
+Hierarchical chunking and recursive summarization are explored in RAPTOR~\cite{sarthi2024raptor}. Anthropic's contextual retrieval~\cite{anthropic2024contextual} shows how prepending chunk-level context improves retrieval accuracy.
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item Chunking is the highest-leverage decision in the indexing phase; naive fixed splitting is a floor, not a target.
+    \item Parent-child retrieval decouples the matching unit from the generation unit, resolving precision vs.\ context.
+    \item Semantic and structural strategies align boundaries with meaning and document structure; both enrich metadata for citation and filtering.
+    \item Size by tokens, and always validate a strategy with a retrieval metric rather than intuition.
+\end{itemize}
+
+\section{Exercises}
+\begin{enumerate}
+    \item \textbf{(Conceptual)} For a document rich in headers and tables, which chunking strategy preserves the most useful retrieval metadata, and why?
+    \item \textbf{(Practical)} Implement token-accurate chunking with \texttt{tiktoken} and compare the resulting chunk count to a character-based splitter configured with the same nominal size. Explain any difference.
+    \item \textbf{(Design)} In one paragraph, explain how parent-child retrieval resolves the precision-versus-context trade-off, and name a case where it is unnecessary.
+\end{enumerate}

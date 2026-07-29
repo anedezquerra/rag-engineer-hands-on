@@ -1,0 +1,210 @@
+\chapter{Graph RAG: Structured Knowledge Extraction}
+\index{Graph RAG}\index{knowledge graph}\index{Neo4j}%
+\index{multi-hop reasoning}\index{entity extraction}%
+\begin{objectives}
+\begin{itemize}
+    \item Contrast knowledge graphs with vector stores for multi-hop reasoning.
+    \item Extract entities and relationships from text into a graph database like Neo4j.
+    \item Query a knowledge graph to answer questions vector search cannot.
+    \item Recognize when Graph RAG's added complexity is justified over plain vector RAG.
+\end{itemize}
+\end{objectives}
+\section{Knowledge Graphs vs. Vector Stores}
+Vector stores fail at multi-hop reasoning (e.g., "Who is the CEO of the company that acquired Startup X?"). Graph RAG relies on nodes and edges stored in a graph database like Neo4j.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.3cm and 1.8cm, every node/.style={font=\footnotesize},
+    ent/.style={circle, draw=primary, thick, fill=primary!12, minimum size=1.1cm, align=center, font=\scriptsize}]
+    \node[ent] (startup) {Startup\\X};
+    \node[ent, right=of startup] (acq) {Acme\\Corp};
+    \node[ent, right=of acq] (ceo) {Jane\\Doe};
+    \draw[arrow] (startup) -- node[note, above]{acquired\_by} (acq);
+    \draw[arrow] (acq) -- node[note, above]{has\_CEO} (ceo);
+    \node[note, below=1.1cm of acq, text=codegreen, align=center]
+        {multi-hop query: ``Who is the CEO of the company that acquired Startup X?''\\ traverse two edges to reach the answer};
+\end{tikzpicture}
+\caption{A knowledge graph answers multi-hop questions by traversing typed relations---something flat vector similarity cannot do.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1cm and 1.5cm, every node/.style={font=\footnotesize}]
+    \node[doc] (text) {Raw text};
+    \node[stage, right=of text, fill=primary!12] (llm) {LLM graph\\transformer};
+    \node[doc, right=of llm] (triples) {(entity, relation,\\entity) triples};
+    \node[store, right=of triples] (neo) {Neo4j};
+    \node[stage, below=1.4cm of neo] (qa) {Graph QA\\chain};
+    \node[doc, left=of qa] (ans) {Answer};
+    \node[doc, right=of qa] (q) {Question};
+    \draw[arrow] (text) -- (llm);
+    \draw[arrow] (llm) -- (triples);
+    \draw[arrow] (triples) -- (neo);
+    \draw[arrow] (neo) -- node[note, right]{Cypher} (qa);
+    \draw[arrow] (q) -- (qa);
+    \draw[arrow] (qa) -- (ans);
+\end{tikzpicture}
+\caption{Graph RAG pipeline: an LLM extracts triples from text into a graph database, and a QA chain answers by generating and running graph queries.}
+\end{figure}
+
+\section{Mini-Project 5.1: Constructing a Knowledge Graph}
+\textbf{Objective:} Extract entities and relationships from text and build a Neo4j Graph Q\&A system.
+
+\begin{lstlisting}
+from langchain_community.graphs import Neo4jGraph
+from langchain_experimental.graph_transformers import LLMGraphTransformer
+
+# Connect to Neo4j
+graph = Neo4jGraph(url="bolt://localhost:7687", username="neo4j", password="password")
+
+# Extract Graph Context
+llm_transformer = LLMGraphTransformer(llm=llm)
+graph_documents = llm_transformer.convert_to_graph_documents(docs)
+graph.add_graph_documents(graph_documents)
+
+# Graph Q&A Chain
+from langchain.chains import GraphQAChain
+chain = GraphQAChain.from_llm(llm, graph=graph, verbose=True)
+chain.run("Which entities are related to Project Alpha?")
+\end{lstlisting}
+
+\section{The Python Toolchain and Prerequisites}
+Graph RAG introduces a graph database and an extraction step, so the toolchain differs most from earlier chapters.
+
+\subsection{Prerequisites}
+\begin{itemize}
+    \item \textbf{Graph data model:} understand nodes, relationships, and properties, and why they express multi-hop connections that vector stores cannot.
+    \item \textbf{A running Neo4j instance:} local via Docker or Neo4j Desktop, or a managed AuraDB; you need connection credentials.
+    \item \textbf{Cypher basics:} the query language the QA chain generates; being able to read it is essential for debugging.
+    \item \textbf{Entity/relation extraction:} appreciate that LLM extraction is imperfect and needs schema constraints and validation.
+\end{itemize}
+
+\subsection{Library-by-Library Reference}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{3.8cm}p{4.2cm}p{3.9cm}@{}}
+\toprule
+\textbf{Library} & \textbf{Role in this chapter} & \textbf{Alternatives} \\
+\midrule
+\texttt{neo4j} & Python driver / Bolt connection & other graph DB drivers \\
+\texttt{langchain-community} & \texttt{Neo4jGraph}, \texttt{GraphQAChain} & direct Cypher via the driver \\
+\texttt{langchain-experimental} & \texttt{LLMGraphTransformer} extraction & custom extraction prompts, spaCy/REBEL \\
+\texttt{json-repair} & fixing malformed LLM JSON during extraction & manual validation \\
+\bottomrule
+\end{tabular}
+\caption{Chapter 5 toolchain.}
+\end{table}
+
+\textbf{Neo4j} is the reference graph database; \emph{alternatives} include Memgraph, Amazon Neptune, or ArangoDB. \textbf{\texttt{LLMGraphTransformer}} prompts an LLM to emit entities and relationships as graph documents; \emph{alternatives} are hand-written extraction prompts or dedicated relation-extraction models (e.g., REBEL, spaCy pipelines). Constrain extraction with an \texttt{allowed\_nodes}/\texttt{allowed\_relationships} schema to keep the graph clean.
+
+\section{Further Mini-Projects}
+Mini-Project 5.1 builds and queries a graph. These extensions harden and hybridize it.
+
+\subsection{Mini-Project 5.2: Schema-Constrained Extraction}
+\textbf{Objective:} Improve graph quality by restricting extraction to an allowed node and relationship vocabulary.
+\begin{lstlisting}
+llm_transformer = LLMGraphTransformer(
+    llm=llm,
+    allowed_nodes=["Person", "Company", "Project"],
+    allowed_relationships=["WORKS_AT", "ACQUIRED", "LEADS"],
+)
+graph_documents = llm_transformer.convert_to_graph_documents(docs)
+\end{lstlisting}
+\textbf{Key idea:} an unconstrained extractor invents inconsistent labels; a schema makes the graph queryable and reliable.
+
+\subsection{Mini-Project 5.3: Text-to-Cypher Question Answering}
+\textbf{Objective:} Let users ask natural-language questions that the LLM translates into Cypher over the graph.
+\begin{lstlisting}
+from langchain.chains import GraphCypherQAChain
+
+cypher_chain = GraphCypherQAChain.from_llm(
+    llm, graph=graph, verbose=True, validate_cypher=True,
+)
+cypher_chain.invoke({"query": "Which people lead projects acquired by Acme Corp?"})
+\end{lstlisting}
+\textbf{Key idea:} \texttt{validate\_cypher} guards against malformed or unsafe queries before execution.
+
+\subsection{Mini-Project 5.4: Hybrid Graph + Vector Retrieval}
+\textbf{Objective:} Combine a vector index over node text with graph traversal, so both semantic and relational signals contribute.
+\begin{lstlisting}
+from langchain_community.vectorstores import Neo4jVector
+
+vector_index = Neo4jVector.from_existing_graph(
+    OpenAIEmbeddings(),
+    url=url, username=user, password=pwd,
+    node_label="Chunk", text_node_properties=["text"], embedding_node_property="embedding",
+)
+semantic_hits = vector_index.similarity_search("late submission penalty", k=4)
+\end{lstlisting}
+\textbf{Key idea:} graphs and vectors are complementary---semantic search finds entry points, traversal expands context.
+
+\subsection{Mini-Project 5.5: Visualizing the Extracted Graph}
+\textbf{Objective:} Inspect extraction quality by rendering the graph.
+\begin{lstlisting}
+# pip install pyvis
+from pyvis.network import Network
+
+net = Network(height="600px", directed=True)
+for doc in graph_documents:
+    for node in doc.nodes:
+        net.add_node(node.id, label=node.id, title=node.type)
+    for rel in doc.relationships:
+        net.add_edge(rel.source.id, rel.target.id, title=rel.type)
+net.show("graph.html")
+\end{lstlisting}
+\textbf{Key idea:} visualization is the fastest way to spot extraction errors (duplicate entities, wrong relations).
+
+\subsection{Mini-Project 5.6: GraphRAG-Style Community Summaries}
+\textbf{Objective:} For global (``what are the main themes?'') questions, cluster the graph and summarize each community.
+\begin{lstlisting}
+# Detect communities (e.g., Leiden), then summarize each cluster's nodes with the LLM.
+communities = detect_communities(graph)                     # e.g., via Neo4j GDS
+summaries = {cid: llm.invoke(f"Summarize: {members}").content
+             for cid, members in communities.items()}
+# Answer global queries by aggregating relevant community summaries.
+\end{lstlisting}
+\textbf{Key idea:} local retrieval answers specific questions; community summaries answer corpus-wide ones.
+
+\section{Interview Q\&A: Solidify Your Understanding}
+\subsection{Graph RAG}
+\begin{enumerate}
+    \item \textbf{Q: What class of questions does Graph RAG answer that vector RAG cannot?}\\
+    A: Multi-hop and relational questions (``the CEO of the company that acquired X''), which require traversing typed connections rather than matching a single similar passage.
+    \item \textbf{Q: Walk through building a knowledge graph from unstructured text.}\\
+    A: Chunk the text, use an LLM (constrained by a schema) to extract entity/relationship triples, write them to a graph DB with stable IDs, and optionally embed node text for hybrid retrieval.
+    \item \textbf{Q: Why constrain extraction with an allowed schema?}\\
+    A: Unconstrained extraction produces inconsistent labels and duplicate entities, making the graph unqueryable. A schema enforces consistent node/relation types.
+    \item \textbf{Q: What are the risks of text-to-Cypher generation?}\\
+    A: The LLM may emit invalid or unsafe queries. Mitigate with query validation, read-only credentials, and schema-aware prompting.
+    \item \textbf{Q: How do graph and vector retrieval complement each other?}\\
+    A: Vector search finds semantically relevant entry nodes; graph traversal expands to connected context. Hybrid retrieval uses both signals.
+    \item \textbf{Q: Local vs.\ global questions---how does GraphRAG handle each?}\\
+    A: Local (specific) questions use targeted retrieval/traversal; global (themes across the whole corpus) questions use community detection plus per-community summaries aggregated at query time.
+\end{enumerate}
+
+\begin{pitfall}
+\textbf{Hallucinated edges.} Using an LLM to extract entities and relationships can invent connections that do not exist in the source, silently corrupting the graph. Constrain extraction with a schema, ground every edge in a source span, and spot-check a sample before trusting downstream reasoning.
+\end{pitfall}
+
+\begin{tipbox}
+\textbf{Measure it.} Graph RAG adds real extraction and storage cost. Justify it by comparing multi-hop answer accuracy against a plain vector baseline on questions that genuinely require chaining facts---if the lift is small, the graph may not be worth the complexity.
+\end{tipbox}
+
+\section{Further Reading}
+Microsoft's GraphRAG~\cite{edge2024graphrag} demonstrates query-focused summarization over an LLM-constructed knowledge graph, enabling global reasoning that vector search alone cannot provide.
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item Graph RAG models explicit relationships, enabling multi-hop reasoning beyond flat similarity.
+    \item LLM extraction is powerful but must be schema-constrained and validated to yield a clean graph.
+    \item Text-to-Cypher needs guardrails (validation, least-privilege credentials).
+    \item Graphs and vectors are complementary; combine them, and use community summaries for corpus-wide questions.
+\end{itemize}
+
+\section{Exercises}
+\begin{enumerate}
+    \item \textbf{(Conceptual)} Give a question that plain vector RAG answers poorly but Graph RAG answers well, and explain the difference.
+    \item \textbf{(Practical)} Extract entities and relationships from a short paragraph with an LLM under a fixed schema, and identify any hallucinated edges.
+    \item \textbf{(Design)} State two conditions under which the added complexity of Graph RAG is \emph{not} justified.
+\end{enumerate}

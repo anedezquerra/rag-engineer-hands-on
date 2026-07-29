@@ -1,0 +1,61 @@
+# =============================================================================
+# Mastering RAG in Python - consolidated requirements for all chapters.
+#
+# Install everything:      pip install -r requirements.txt
+#
+# Some chapters only need a subset. Heavy/optional extras are grouped and
+# commented at the bottom - uncomment the ones you need.
+# =============================================================================
+
+# --- Core LangChain stack (all chapters) ---
+langchain>=0.3
+langchain-core>=0.3
+langchain-community>=0.3
+langchain-text-splitters>=0.3
+python-dotenv>=1.0
+
+# --- OpenAI provider (default provider used by the scripts) ---
+langchain-openai>=0.2
+openai>=1.40
+tiktoken>=0.7
+
+# --- Vector stores & document loading ---
+faiss-cpu>=1.8
+chromadb>=0.5
+pypdf>=4.0
+
+# --- Chapter 2/3: experimental splitters & pydantic ---
+langchain-experimental>=0.3
+pydantic>=2.7
+
+# --- Chapter 4: hybrid search + re-ranking ---
+rank-bm25>=0.2.2
+flashrank>=0.2.9
+# langchain-cohere>=0.3        # optional: CohereRerank (needs COHERE_API_KEY)
+
+# --- Chapter 6: agentic RAG ---
+langgraph>=0.2
+
+# --- Chapter 7: evaluation ---
+ragas>=0.2
+datasets>=2.19
+pandas>=2.0
+
+# =============================================================================
+# OPTIONAL EXTRAS - uncomment as needed
+# =============================================================================
+
+# --- Local / offline stack (Chapter 1 Mini-Project 1.4) ---
+# langchain-huggingface>=0.1
+# sentence-transformers>=3.0
+# langchain-ollama>=0.2         # requires a running Ollama server
+
+# --- Graph RAG (Chapter 5) - requires a running Neo4j instance ---
+# neo4j>=5.20
+# pyvis>=0.3.2
+
+# --- Web search tool (Chapter 6 Mini-Project 6.5) ---
+# tavily-python>=0.5            # requires TAVILY_API_KEY
+
+# --- UI (Chapter 1 Mini-Project 1.6) ---
+# gradio>=4.0

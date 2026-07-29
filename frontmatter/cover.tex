@@ -1,0 +1,79 @@
+% frontmatter/cover.tex — illustrated title page.
+% Self-contained: uses preamble colors/TikZ styles plus a few local accents.
+\begin{titlepage}
+\definecolor{accent}{rgb}{0.90,0.49,0.13}      % warm orange accent
+\definecolor{primarydark}{rgb}{0.0,0.2,0.42}   % deep blue for headings
+\definecolor{primarylight}{rgb}{0.86,0.92,0.98}% pale blue for chips
+\centering
+
+% --- Kicker band -----------------------------------------------------------
+{\color{primary}\rule{\textwidth}{2.5pt}}\\[0.35cm]
+{\Large\scshape\color{primarydark} A Comprehensive, Hands-On Academic Guide}\\[0.30cm]
+{\color{primary}\rule{\textwidth}{2.5pt}}\\[1.15cm]
+
+% --- Title -----------------------------------------------------------------
+{\fontsize{34}{40}\selectfont\bfseries\color{primarydark}%
+ Mastering Retrieval-Augmented Generation}\\[0.55cm]
+{\fontsize{40}{44}\selectfont\bfseries\color{accent} (RAG) in Python}\\[1.15cm]
+
+% --- Illustration ----------------------------------------------------------
+\begin{figure}[H]
+    \centering
+    \resizebox{\textwidth}{!}{%
+    \begin{tikzpicture}[
+        % Explicitly define all styles to prevent compilation errors and plain-text spillage
+        stage/.style={rectangle, draw=primary, fill=primary!5, rounded corners, minimum height=3em, text width=2.2cm, align=center, font=\small\bfseries},
+        llmstage/.style={stage, fill=magenta!10, draw=magenta},
+        doc/.style={rectangle, draw=primary, fill=white, minimum height=3em, text width=2.2cm, align=center, font=\small\bfseries},
+        store/.style={cylinder, draw=primary, shape border rotate=90, aspect=0.25, fill=primary!10, minimum height=3.5em, text width=2.2cm, align=center, font=\small\bfseries},
+        chip/.style={rectangle, rounded corners=4pt, draw=primary, thick, fill=primary!10, font=\scriptsize\bfseries, align=center, minimum height=0.8cm, inner sep=4pt, text width=2cm},
+        arrow/.style={draw, thick, -Latex, draw=primary},
+        biarrow/.style={draw, thick, Latex-Latex, draw=primary}
+    ]
+
+        % --- Core RAG pipeline (top row) ---
+        % Placed using explicit (X, Y) coordinates
+        \node[stage] (q) at (0, 0) {User\\Question};
+        \node[stage] (r) at (3.5, 0) {Retrieve\\+ Re-rank};
+        \node[stage] (a) at (7.0, 0) {Augment\\Prompt};
+        \node[llmstage] (l) at (10.5, 0) {LLM\\Generation};
+        \node[stage] (ans) at (14.0, 0) {Grounded\\Answer};
+
+        \draw[arrow] (q) -- (r);
+        \draw[arrow] (r) -- (a);
+        \draw[arrow] (a) -- (l);
+        \draw[arrow] (l) -- (ans);
+
+        % --- Knowledge sources feeding the retriever ---
+        \node[doc] (kb) at (0, -2.5) {Knowledge\\Base};
+        \node[store] (db) at (3.5, -2.5) {Vector +\\Graph\\Store};
+        
+        \draw[arrow] (kb) -- (db);
+        \draw[biarrow] (db) -- (r);
+
+        % --- "Inside this book" chips (legend row) ---
+        \node[font=\small\bfseries\itshape, text=primary] (leg) at (7.0, -4.0) {Inside this book};
+        
+        % Spaced evenly across the bottom X-axis
+        \node[chip] (c1) at (1.4, -5.2) {Advanced\\Chunking};
+        \node[chip] (c2) at (4.2, -5.2) {Query\\Transforms};
+        \node[chip] (c3) at (7.0, -5.2) {Graph\\RAG};
+        \node[chip] (c4) at (9.8, -5.2) {Agentic\\RAG};
+        \node[chip] (c5) at (12.6, -5.2) {Evaluation\\+ CI Gates};
+
+    \end{tikzpicture}%
+    }
+\end{figure}
+% --- Tagline ---------------------------------------------------------------
+{\large\itshape\color{primarydark}%
+ From baseline pipelines to agentic, graph-aware, production-grade systems.}
+
+\vfill
+
+% --- Author band -----------------------------------------------------------
+{\color{primary}\rule{\textwidth}{1pt}}\\[0.45cm]
+{\LARGE\bfseries\color{primarydark} PhD Aned Esquerra Arguelles}\\[0.30cm]
+{\large\color{codegray} With runnable Python companion code for every chapter}\\[0.30cm]
+{\large\color{codegray} \today}\\[0.45cm]
+{\color{primary}\rule{\textwidth}{1pt}}
+\end{titlepage}

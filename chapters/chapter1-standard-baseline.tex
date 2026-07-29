@@ -1,0 +1,883 @@
+\chapter{The Standard RAG Baseline}
+\index{Retrieval-Augmented Generation}\index{hallucination}\index{embedding}%
+\index{vector store}\index{indexing}\index{top-K retrieval}\index{dense retrieval}%
+\begin{objectives}
+\begin{itemize}
+    \item Explain why RAG is needed and which LLM failure modes (staleness, hallucination, no private data) it addresses.
+    \item Describe the three core phases---indexing, retrieval, generation---and the tunable decisions in each.
+    \item Build a minimal end-to-end RAG pipeline and reason about how retrieval quality bounds answer quality.
+    \item Recognize the common RAG variants as targeted responses to specific baseline failure modes.
+\end{itemize}
+\end{objectives}
+\section{Theoretical Foundations}
+Retrieval-Augmented Generation (RAG) bridges the gap between static Large Language Models (LLMs) and dynamic, private, or up-to-date knowledge bases. A base LLM only knows what was present in its training corpus up to a fixed cutoff date; it cannot cite sources, it invents plausible-sounding but false statements (\textit{hallucination}), and it has no access to private or proprietary data. RAG addresses all three problems by retrieving relevant evidence at query time and conditioning generation on that evidence.
+
+Standard RAG consists of three core phases:
+\begin{itemize}
+    \item \textbf{Indexing:} Ingestion, chunking, and embedding of source documents into a vector space.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        % Define styles for the flowchart
+        block/.style = {rectangle, draw=primary, fill=primary!5, text width=7em, text centered, rounded corners, minimum height=3em, font=\small\bfseries},
+        database/.style = {cylinder, draw=primary, shape border rotate=90, aspect=0.25, fill=primary!10, text width=6em, text centered, minimum height=4em, font=\small\bfseries},
+        line/.style = {draw, thick, -Latex, draw=primary}
+    ]
+
+    % Place the nodes using explicit coordinates (X, Y) to prevent overlapping
+    \node [block] (docs) at (0, 0) {Source Documents\\(PDFs, Text)};
+    \node [block] (ingest) at (3.5, 0) {Ingestion\\(Document Loaders)};
+    \node [block] (chunk) at (7, 0) {Chunking\\(Text Splitters)};
+    \node [block] (embed) at (10.5, 0) {Embedding\\(Embedding Models)};
+    \node [database] (vectordb) at (10.5, -3) {Vector Space\\(FAISS, Chroma)};
+
+    % Draw the edges
+    \path [line] (docs) -- (ingest);
+    \path [line] (ingest) -- (chunk);
+    \path [line] (chunk) -- (embed);
+    \path [line] (embed) -- (vectordb);
+
+    \end{tikzpicture}
+    \caption{The RAG Indexing Pipeline: Transforming raw documents into searchable vector embeddings.}
+    \label{fig:indexing_pipeline}
+\end{figure}
+    
+    \item \textbf{Retrieval:} Extracting the top-$K$ most relevant chunks given a user query.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        % Define styles for the flowchart (matching the previous diagram)
+        block/.style = {rectangle, draw=primary, fill=primary!5, text width=7.5em, text centered, rounded corners, minimum height=3em, font=\small\bfseries},
+        database/.style = {cylinder, draw=primary, shape border rotate=90, aspect=0.25, fill=primary!10, text width=6.5em, text centered, minimum height=4em, font=\small\bfseries},
+        line/.style = {draw, thick, -Latex, draw=primary}
+    ]
+
+    % Place the nodes using explicit coordinates (X, Y) to prevent overlapping
+    \node [block] (query) at (0, 0) {User Query\\(Text)};
+    \node [block] (embed) at (3.8, 0) {Embedding Model\\(Query Vector)};
+    \node [database] (vectordb) at (7.8, 0) {Vector Space\\(Similarity Search)};
+    \node [block] (chunks) at (11.8, 0) {Top-$K$ Chunks\\(Relevant Context)};
+
+    % Draw the edges
+    \path [line] (query) -- (embed);
+    \path [line] (embed) -- (vectordb);
+    \path [line] (vectordb) -- (chunks);
+
+    \end{tikzpicture}
+    \caption{The RAG Retrieval Pipeline: Embedding the user query to perform a similarity search and extract the top-$K$ most relevant chunks.}
+    \label{fig:retrieval_pipeline}
+\end{figure}
+    
+    \item \textbf{Generation:} Synthesizing an answer using an LLM conditioned on the retrieved context.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        % Define styles for the flowchart
+        block/.style = {rectangle, draw=primary, fill=primary!5, text width=7.5em, text centered, rounded corners, minimum height=3em, font=\small\bfseries},
+        line/.style = {draw, thick, -Latex, draw=primary}
+    ]
+
+    % Place the nodes using explicit coordinates (X, Y)
+    % We use Y coordinates to stack the Query and Context vertically on the left
+    \node [block] (query) at (0, 1.5) {User Query\\(Original Text)};
+    \node [block] (context) at (0, -1.5) {Top-$K$ Chunks\\(Retrieved Context)};
+    
+    % The rest of the pipeline flows horizontally
+    \node [block] (prompt) at (4.5, 0) {Prompt Template\\(Query + Context)};
+    \node [block] (llm) at (9, 0) {Large Language Model\\(LLM)};
+    \node [block] (answer) at (13.5, 0) {Final Answer\\(Synthesized Text)};
+
+    % Draw the edges
+    % The .east and .west anchors make the lines connect neatly to the sides
+    \path [line] (query.east) -- (prompt.west);
+    \path [line] (context.east) -- (prompt.west);
+    \path [line] (prompt.east) -- (llm.west);
+    \path [line] (llm.east) -- (answer.west);
+
+    \end{tikzpicture}
+    \caption{The RAG Generation Pipeline: Conditioning the LLM by injecting both the original user query and the retrieved context into a prompt template.}
+    \label{fig:generation_pipeline}
+\end{figure}
+    
+\end{itemize}
+
+Formally, given a query $q$ and a corpus $D = \{d_1, d_2, \dots, d_n\}$, a retriever $R$ selects a subset $C = R(q, D)$ with $|C| = K$, and a generator $G$ (the LLM) produces the answer $a = G(q, C)$. The quality of $a$ is bounded by the quality of $C$: no generator can answer faithfully from evidence that was never retrieved. This single observation motivates almost every advanced technique in later chapters.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=2.2cm and 2cm]
+    \node[stage] (index) {Indexing\\\footnotesize (chunk + embed)};
+    \node[stage, right=of index] (retrieve) {Retrieval\\\footnotesize (top-$K$)};
+    \node[stage, right=of retrieve] (generate) {Generation\\\footnotesize (LLM answer)};
+    \node[doc, above=1.2cm of index] (docs) {Documents};
+    \node[doc, above=1.2cm of retrieve] (query) {User query $q$};
+    \node[doc, above=1.2cm of generate] (answer) {Answer $a$};
+    \draw[arrow] (docs) -- (index);
+    \draw[arrow] (query) -- (retrieve);
+    \draw[arrow] (index) -- (retrieve);
+    \draw[arrow] (retrieve) -- (generate);
+    \draw[arrow] (generate) -- (answer);
+\end{tikzpicture}
+\caption{The three core phases of standard RAG. Indexing happens offline; retrieval and generation happen at query time.}
+\end{figure}
+
+\section{A Brief History: Why RAG?}
+The term was popularized by Lewis et al. (2020), who coupled a dense passage retriever with a sequence-to-sequence generator and trained them jointly. The idea matured alongside three practical pressures:
+\begin{itemize}
+    \item \textbf{Knowledge staleness:} Retraining or fine-tuning an LLM to absorb new facts is expensive and slow. Retrieval externalizes knowledge so it can be updated by simply re-indexing documents.
+    \item \textbf{Hallucination and trust:} Enterprises need answers that are grounded and \textit{attributable}. RAG returns source chunks, enabling citations and auditability.
+    \item \textbf{Data privacy:} Proprietary documents can be indexed locally and retrieved on demand without ever being baked into model weights.
+\end{itemize}
+RAG is therefore best understood not as a single algorithm but as a design pattern for injecting non-parametric memory into a parametric model.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.2cm]
+    \node[stage, fill=primary!12] (llm) {Parametric memory\\\footnotesize (LLM weights, frozen)};
+    \node[store, right=3cm of llm] (kb) {Non-parametric\\memory\\\footnotesize (documents)};
+    \node[stage, below=1.6cm of $(llm)!0.5!(kb)$] (ans) {Grounded, attributable answer};
+    \draw[biarrow] (llm) -- node[note, above]{retrieve at query time} (kb);
+    \draw[arrow] (llm) -- (ans);
+    \draw[arrow] (kb) -- (ans);
+\end{tikzpicture}
+\caption{RAG couples the frozen parametric memory of the LLM with an updatable non-parametric store, decoupling knowledge from weights.}
+\end{figure}
+
+\section{The Anatomy of a RAG Pipeline}
+This section decomposes the standard pipeline stage by stage. Each stage is a decision point that later chapters optimize.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        % Define styles for the flowchart
+        block/.style = {rectangle, draw=primary, fill=primary!5, text width=7.5em, text centered, rounded corners, minimum height=3em, font=\small\bfseries},
+        database/.style = {cylinder, draw=primary, shape border rotate=90, aspect=0.25, fill=primary!10, text width=6.5em, text centered, minimum height=4em, font=\small\bfseries},
+        line/.style = {draw, thick, -Latex, draw=primary}
+    ]
+
+    % --- Place the nodes using explicit coordinates ---
+    
+    % 1. Indexing Phase (Top Row)
+    \node [block] (docs) at (0, 5) {Source Documents\\(PDFs, Text)};
+    \node [block] (chunk) at (3.8, 5) {Chunking\\(Text Splitters)};
+    \node [block] (embed_doc) at (7.6, 5) {Embedding Model\\(Doc Vectors)};
+    
+    % 2. Retrieval Phase (Middle Row)
+    \node [block] (query) at (0, 2.5) {User Query\\(Original Text)};
+    \node [block] (embed_query) at (3.8, 2.5) {Embedding Model\\(Query Vector)};
+    
+    % 3. The Central Hub
+    \node [database] (vectordb) at (11.5, 3.75) {Vector Space\\(FAISS, Chroma)};
+
+    % 4. Generation Phase (Bottom Column)
+    \node [block] (prompt) at (11.5, 0) {Prompt Template\\(Query + Context)};
+    \node [block] (llm) at (11.5, -2.5) {Large Language Model};
+    \node [block] (answer) at (11.5, -5) {Final Answer\\(Synthesized Text)};
+
+    % --- Draw the edges ---
+    
+    % Indexing Flow
+    \path [line] (docs) -- (chunk);
+    \path [line] (chunk) -- (embed_doc);
+    \path [line] (embed_doc) -- (vectordb);
+    
+    % Query to Search Flow
+    \path [line] (query) -- (embed_query);
+    \path [line] (embed_query) -- node[above, sloped, font=\footnotesize] {Similarity Search} (vectordb);
+    
+    % VectorDB to Generation (Context)
+    \path [line] (vectordb) -- node[right, font=\footnotesize] {Top-$K$ Context} (prompt);
+    
+    % Routing the Original Query to the Prompt
+    % We route this down from the query node, across the bottom, to the prompt's left side
+    \path [line] (query.south) -- (0, 0) -- node[above, font=\footnotesize] {Injects Original Query} (prompt.west);
+
+    % Final Generation Flow
+    \path [line] (prompt) -- (llm);
+    \path [line] (llm) -- (answer);
+
+    \end{tikzpicture}
+    \caption{The Complete Anatomy of a RAG Pipeline: Combining Indexing, Retrieval, and Generation into a single end-to-end architecture.}
+    \label{fig:full_rag_pipeline}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.5cm and 1.5cm, every node/.style={font=\footnotesize}]
+    % Indexing row (top, left to right)
+    \node[doc] (src) {Sources};
+    \node[stage, right=of src] (load) {Load};
+    \node[stage, right=of load] (chunk) {Chunk};
+    \node[stage, right=of chunk] (embed) {Embed};
+    \node[store, right=of embed] (vs) {Vector\\store};
+    % Query-time row (bottom, right to left) -- U-shaped flow
+    \node[stage, below=2cm of vs] (retr) {Retrieve};
+    \node[stage, left=of retr] (aug) {Augment};
+    \node[stage, left=of aug] (gen) {Generate};
+    \node[doc, left=of gen] (out) {Answer};
+    \node[doc, right=of retr] (q) {Query};
+    % Indexing arrows
+    \draw[arrow] (src) -- (load);
+    \draw[arrow] (load) -- (chunk);
+    \draw[arrow] (chunk) -- (embed);
+    \draw[arrow] (embed) -- (vs);
+    % Turn the corner into query time
+    \draw[arrow] (vs) -- node[note, right]{indexed vectors} (retr);
+    \draw[arrow] (q) -- (retr);
+    \draw[arrow] (retr) -- (aug);
+    \draw[arrow] (aug) -- (gen);
+    \draw[arrow] (gen) -- (out);
+    % Row labels to the side (no overlapping fit boxes)
+    \node[note, left=0.3cm of src] {\shortstack[r]{Indexing\\(offline)}};
+    \node[note, left=0.3cm of out] {\shortstack[r]{Query\\time}};
+\end{tikzpicture}
+\caption{The full standard pipeline. The top row (indexing) is precomputed; the bottom row runs per query.}
+\end{figure}
+
+\subsection{Document Loading and Ingestion}
+Sources arrive as PDFs, HTML pages, Markdown, Office documents, database rows, or API responses. Loaders normalize these into a common \texttt{Document} abstraction carrying \texttt{page\_content} and \texttt{metadata} (source, page number, section, timestamp). Preserving rich metadata early is critical: it powers later filtering, citation, and hybrid ranking.
+
+\subsection{Chunking (Text Splitting)}
+LLMs and embedding models have bounded context windows, so documents are split into chunks. The two central parameters are \textbf{chunk size} and \textbf{chunk overlap}:
+\begin{itemize}
+    \item \textbf{Chunk size} trades precision against context. Small chunks embed more precisely but may lose surrounding meaning; large chunks preserve context but dilute the embedding signal.
+    \item \textbf{Chunk overlap} repeats a tail of one chunk at the head of the next so that facts straddling a boundary are not lost.
+\end{itemize}
+The naive baseline uses fixed-size, recursive character splitting. Chapter 2 replaces this with semantic, structural, and hierarchical strategies.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=1cm, y=1cm]
+    % Document bar
+    \draw[draw=codegray, thick, fill=white] (0,0) rectangle (12,0.9);
+    \node[note] at (6,1.3) {A long document};
+    % Staggered chunks so labels never collide; x-overlap shows shared text
+    \foreach \i/\x/\yy in {1/0/-1.4, 2/2.6/-2.6, 3/5.2/-1.4, 4/7.8/-2.6} {
+        \draw[fill=primary!12, draw=primary, thick] (\x,\yy) rectangle (\x+3.4,\yy+0.9);
+        \node[font=\scriptsize] at (\x+1.7,\yy+0.45) {chunk \i};
+    }
+    % Overlap regions (shared text between consecutive chunks)
+    \foreach \x in {2.6, 5.2, 7.8} {
+        \fill[codegreen, opacity=0.35] (\x,-2.6) rectangle (\x+0.8,-0.5);
+    }
+    \node[note, text=codegreen] at (6,-3.3) {green bands = overlap (text shared by neighboring chunks)};
+    \draw[arrow] (6,-0.1) -- (6,-0.9);
+\end{tikzpicture}
+\caption{Fixed-size chunking with overlap. Overlap (green) repeats boundary text so facts spanning a split are not lost.}
+\end{figure}
+
+\subsection{Embeddings and the Vector Space}
+An embedding model maps text to a dense vector $\mathbf{v} \in \mathbb{R}^{d}$ such that semantically similar texts lie close together. Choices that matter in practice:
+\begin{itemize}
+    \item \textbf{Dimensionality} $d$ (e.g., 384, 768, 1536, 3072): higher dimensions can capture more nuance at higher storage and compute cost.
+    \item \textbf{Symmetric vs. asymmetric} embeddings: question-to-passage retrieval benefits from models trained asymmetrically (short query, long passage).
+    \item \textbf{Domain fit:} a general model may underperform on legal, medical, or code corpora; domain-adapted or fine-tuned embeddings help.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.9]
+    \draw[->, codegray] (0,0) -- (6.5,0) node[right, font=\scriptsize]{$dim_1$};
+    \draw[->, codegray] (0,0) -- (0,4.5) node[above, font=\scriptsize]{$dim_2$};
+    % cluster A
+    \foreach \p in {(1,3.4),(1.4,3.8),(0.8,3.0),(1.6,3.2)} \fill[primary] \p circle (2.5pt);
+    \node[note, text=primary] at (1.2,4.2) {"HR policy" cluster};
+    % cluster B
+    \foreach \p in {(4.6,1.2),(5.0,0.8),(4.2,1.0),(4.8,1.6)} \fill[codepurple] \p circle (2.5pt);
+    \node[note, text=codepurple] at (4.6,2.1) {"finance" cluster};
+    % query
+    \fill[codegreen] (1.1,2.6) circle (3pt);
+    \node[note, text=codegreen] at (2.3,2.5) {query $q$};
+    \draw[dashed, codegreen] (1.1,2.6) -- (1,3.4);
+    \draw[dashed, codegreen] (1.1,2.6) -- (0.8,3.0);
+\end{tikzpicture}
+\caption{Semantically similar texts cluster in embedding space. Retrieval returns the nearest neighbors of the embedded query (green).}
+\end{figure}
+
+\subsection{Vector Stores and Similarity Metrics}
+Embeddings are stored in a vector database (FAISS, Chroma, Pinecone, Weaviate, Qdrant, pgvector) that supports fast approximate nearest-neighbor (ANN) search. Common similarity metrics:
+\begin{itemize}
+    \item \textbf{Cosine similarity:} angle between vectors; robust to magnitude and the default for most text embeddings.
+    \item \textbf{Dot product:} cosine scaled by magnitude; appropriate when vectors are not normalized.
+    \item \textbf{Euclidean (L2) distance:} straight-line distance; equivalent to cosine on normalized vectors.
+\end{itemize}
+ANN indexes (HNSW, IVF, PQ) trade a small amount of recall for large speedups, which is essential at scale.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=1.0]
+    \draw[->, codegray] (0,0) -- (4.8,0);
+    \draw[->, codegray] (0,0) -- (0,3.6);
+    \draw[-{Stealth}, primary, very thick] (0,0) -- (3.8,1.0) node[right, font=\scriptsize]{doc $\mathbf{v}_d$};
+    \draw[-{Stealth}, codegreen, very thick] (0,0) -- (2.4,2.8) node[above, font=\scriptsize]{query $\mathbf{v}_q$};
+    \draw[codepurple, thick] (1,0.263) arc (15:49.4:1.05);
+    \node[font=\scriptsize, text=codepurple] at (1.55,0.85) {$\theta$};
+    \node[note, align=left] at (3.0,3.3)
+        {cosine $= \cos\theta$};
+    \draw[dashed, codegray] (2.4,2.8) -- (3.8,1.0);
+    \node[note, text=codegray] at (3.6,2.2) {L2 dist.};
+\end{tikzpicture}
+\caption{Similarity metrics. Cosine uses the angle $\theta$ between vectors; Euclidean (L2) uses the straight-line distance. On normalized vectors the two agree.}
+\end{figure}
+
+\subsection{Retrieval}
+Retrieval selects the top-$K$ chunks by similarity to the embedded query. Two dimensions define most retrievers:
+\begin{itemize}
+    \item \textbf{Dense} retrieval matches on semantic meaning via embeddings.
+    \item \textbf{Sparse} retrieval (BM25, TF-IDF) matches on lexical overlap and excels at rare keywords, codes, and names.
+\end{itemize}
+The naive baseline uses dense retrieval alone; Chapter 4 combines both in hybrid search and adds re-ranking.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.5cm and 1.3cm, every node/.style={font=\scriptsize}]
+    \node[doc] (q) {Query $q$};
+    \node[stage, above right=0.2cm and 1.3cm of q] (dense) {Dense\\(embeddings)};
+    \node[stage, below right=0.2cm and 1.3cm of q] (sparse) {Sparse\\(BM25)};
+    \node[note, right=0.2cm of dense, align=left] (dn) {matches \emph{meaning}};
+    \node[note, right=0.2cm of sparse, align=left] (sn) {matches \emph{keywords}};
+    \draw[arrow] (q) -- (dense);
+    \draw[arrow] (q) -- (sparse);
+\end{tikzpicture}
+\caption{Two retrieval paradigms. Dense captures semantics; sparse captures exact terms. The baseline uses dense only; hybrid search (Ch.\ 4) combines them.}
+\end{figure}
+
+\subsection{Augmentation and Prompt Construction}
+Retrieved chunks are inserted into a prompt template alongside the user question and system instructions. Good augmentation is disciplined: it instructs the model to answer \textit{only} from context, to say ``I don't know'' when evidence is absent, and ideally to cite the chunks it used. Prompt order matters because of the lost-in-the-middle effect discussed in Chapter 4.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        % Define styles to match the rest of your RAG guide
+        block/.style = {rectangle, draw=primary, text centered, rounded corners, minimum height=2.5em, font=\scriptsize, minimum width=4cm, text width=3.7cm},
+        line/.style = {draw, thick, -Latex, draw=primary}
+    ]
+
+    % 1. Place the prompt components using explicit (X, Y) coordinates
+    \node[block, fill=primary!12] (sys) at (0, 1.4) {System instructions\\``answer only from context''};
+    \node[block, fill=codegreen!12] (ctx) at (0, 0) {Retrieved context\\(chunk 1 \dots chunk $K$)};
+    \node[block, fill=codepurple!12] (usr) at (0, -1.4) {User question $q$};
+
+    % 2. Draw the dashed bounding box manually (avoids 'fit' and 'backgrounds' library dependency issues)
+    \draw[draw=codegray, dashed, rounded corners, thick] 
+        (-2.2, -2.1) rectangle (2.2, 2.1);
+    \node[font=\scriptsize] at (0, 2.3) {Augmented prompt};
+
+    % 3. Place LLM and Answer nodes
+    \node[block, fill=primary!5, minimum width=2cm, text width=1.5cm] (llm) at (5, 0) {LLM};
+    \node[block, fill=backcolour, minimum width=2cm, text width=1.5cm] (a) at (8.5, 0) {Answer};
+
+    % 4. Draw arrows (starting exactly from the edge of the dashed box)
+    \path [line] (2.2, 0) -- (llm.west);
+    \path [line] (llm.east) -- (a.west);
+
+    \end{tikzpicture}
+    \caption{Augmentation assembles system instructions, retrieved context, and the question into one prompt before generation.}
+\end{figure}
+
+\subsection{Generation}
+The LLM synthesizes the final answer conditioned on the augmented prompt. Key controls include temperature (lower for factual grounding), max output tokens, and whether the model is asked to produce inline citations. In the standard baseline this is a single, non-iterative call; Chapter 6 turns it into a cyclic, self-correcting agent.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.6cm, every node/.style={font=\scriptsize}]
+    \node[stage, minimum width=2.2cm] (prompt) {Augmented\\prompt};
+    \node[stage, right=of prompt, fill=primary!12, minimum width=2.6cm] (llm) {LLM\\\scriptsize temperature,\\\scriptsize max tokens};
+    \node[doc, right=of llm, minimum width=2.2cm] (ans) {Grounded\\answer (+cites)};
+    \draw[arrow] (prompt) -- (llm);
+    \draw[arrow] (llm) -- (ans);
+    \node[note, below=1cm of llm] {single pass --- no feedback loop in the baseline (added in Ch.\ 6)};
+\end{tikzpicture}
+\caption{Generation in the baseline is a single non-iterative call. The dashed loop, absent here, is added by Agentic RAG in Chapter 6.}
+\end{figure}
+
+\section{A Taxonomy of RAG Architectures}
+RAG is a family, not a single method. The remaining chapters build several of these; the table and descriptions below give a brief map of almost all major variants so the rest of the book has context.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    every node/.style={font=\scriptsize},
+    grp/.style={stage, fill=primary!12, minimum width=3cm, minimum height=0.8cm},
+    leaf/.style={draw=codegray, rounded corners, fill=white, align=center,
+                 minimum width=3cm, minimum height=0.7cm, inner sep=3pt}
+]
+    \node[grp] (g1) {Retrieval-centric};
+    \node[grp, right=1cm of g1] (g2) {Query-side};
+    \node[grp, right=1cm of g2] (g3) {Knowledge / Agentic};
+    % column 1
+    \node[leaf, below=0.7cm of g1] (a1) {Hierarchical};
+    \node[leaf, below=0.4cm of a1] (a2) {Hybrid / Re-rank};
+    % column 2
+    \node[leaf, below=0.7cm of g2] (b1) {Multi-Query / HyDE};
+    \node[leaf, below=0.4cm of b1] (b2) {Routing / Fusion};
+    % column 3
+    \node[leaf, below=0.7cm of g3] (c1) {Graph};
+    \node[leaf, below=0.4cm of c1] (c2) {Agentic / Self / CRAG};
+    \foreach \g/\l in {g1/a1, g2/b1, g3/c1} \draw[arrow] (\g) -- (\l);
+    \node[stage, above=0.7cm of g2] (root) {RAG};
+    \draw[arrow] (root) -- (g1);
+    \draw[arrow] (root) -- (g2);
+    \draw[arrow] (root) -- (g3);
+\end{tikzpicture}
+\caption{A family tree of RAG variants grouped by what they optimize: the retriever, the query, or the reasoning loop.}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\small % Slightly reduced font size to fit the extensive list neatly
+\begin{tabular}{@{}lp{10cm}@{}}
+\toprule
+\textbf{Variant} & \textbf{Core Idea} \\
+\midrule
+Standard (Basic) RAG & The foundational architecture that retrieves relevant documents and generates an answer using that retrieved context. \\
+Corrective RAG & Works by generating a response and double-checking the accuracy of that response to minimize misinformation. \\
+Speculative RAG & Makes educated guesses when retrieved data is insufficient and generates tentative responses that are refined based on feedback. \\
+Agentic RAG & Uses agent-like behavior, such as Document Agents and a Meta-Agent, to autonomously perform multi-step tasks. \\
+Self-RAG & A self-improving architecture that evaluates and improves its own outputs. \\
+Adaptive RAG & A dynamic system that adjusts retrieval based on input data. \\
+Refeed (Feedback) RAG & Incorporates feedback mechanisms to allow for iterative improvement. \\
+REALM RAG & Stands for Retrieval-Augmented Language Model. \\
+RAPTOR RAG & A Tree-Organized Retrieval approach that acts as an organized problem solver. \\
+REPLUG RAG & Acts as a data connector for retrieval enhancements. \\
+Memo RAG & Functions as a memory keeper through memory-enhanced generation techniques. \\
+Attention-Based RAG & Utilizes attention mechanisms to focus analysis and relevance. \\
+RETRO RAG & A Retrieval-Enhanced Transformer that acts as a contextual historian. \\
+Auto RAG & An automated generation framework for hands-free retrieval. \\
+Cost-Constrained RAG & A budget-conscious retriever. \\
+ECO RAG & A green retriever model. \\
+Rule-Based RAG & A compliant guide that utilizes rule-based generation systems. \\
+Conversational RAG & A model tailored specifically for engaging dialogue systems. \\
+Iterative RAG & Utilizes step-by-step refinement and self-correcting loops. \\
+HybridAI RAG & A multi-talented retriever that combines approaches. \\
+Generative AI RAG & Focuses on being a creative thinker in the generation process. \\
+XAI (Explainable) RAG & A transparent advisor providing explainability. \\
+Context Cache in LLM RAG & Acts as a memory bank for caching context. \\
+Grokking RAG & Functions as an intuitive learner. \\
+Attention Unet RAG & Acts as a detailed mapper. \\
+\bottomrule
+\end{tabular}
+\caption{The Comprehensive Taxonomy of 25 RAG Architectures.}
+\label{tab:25_rag_variants}
+\end{table}
+
+\subsection{Foundational Patterns}
+\begin{itemize}
+    \item \textbf{Naive (Standard) RAG:} the baseline of this chapter---embed, retrieve top-$K$, stuff, generate. Simple, fast, and the correct starting point, but brittle on ambiguous queries and multi-hop questions.
+    \item \textbf{Advanced RAG:} keeps the naive core but wraps it with \emph{pre-retrieval} optimization (query rewriting, routing) and \emph{post-retrieval} optimization (re-ranking, compression).
+    \item \textbf{Modular RAG:} treats each stage as an interchangeable module, allowing arbitrary graphs of retrieve/rewrite/rerank/generate steps rather than a fixed linear chain.
+\end{itemize}
+
+\subsection{Retrieval-Centric Patterns}
+\begin{itemize}
+    \item \textbf{Hierarchical (Parent-Child) RAG:} indexes small child chunks for precise matching but returns their larger parent for context (Chapter 2).
+    \item \textbf{Query-Transformation RAG:} improves recall by generating query variants (Multi-Query) or a hypothetical answer document (HyDE) before retrieval (Chapter 3).
+    \item \textbf{Routing RAG:} classifies the query and sends it to the appropriate index or tool, e.g., a vector store versus a SQL database (Chapter 3).
+    \item \textbf{Hybrid RAG:} fuses dense semantic search with sparse lexical search (BM25) to capture both meaning and exact keywords (Chapter 4).
+    \item \textbf{Re-ranking RAG:} over-retrieves candidates and re-scores them with a cross-encoder, keeping only the most relevant few (Chapter 4).
+    \item \textbf{RAG-Fusion:} issues multiple query variants and merges their ranked results with reciprocal rank fusion for more robust recall.
+\end{itemize}
+
+\subsection{Knowledge-Structured and Agentic Patterns}
+\begin{itemize}
+    \item \textbf{Graph RAG:} retrieves over an explicit knowledge graph of entities and relations, enabling multi-hop reasoning that flat vector search cannot support (Chapter 5).
+    \item \textbf{Agentic RAG:} an LLM agent decides when to retrieve, which tool to call, and whether to try again, turning the pipeline into a loop (Chapter 6).
+    \item \textbf{Self-RAG:} the model emits reflection tokens to grade the relevance of retrieved passages and the faithfulness of its own output, retrieving again if needed.
+    \item \textbf{Corrective RAG (CRAG):} grades retrieved documents and, when confidence is low, falls back to an alternative source such as web search before generating.
+    \item \textbf{Adaptive RAG:} routes each query by difficulty, skipping retrieval for trivial questions and escalating to multi-step retrieval for complex ones.
+\end{itemize}
+
+\subsection{Modality and Scale Patterns}
+\begin{itemize}
+    \item \textbf{Multi-Modal RAG:} indexes and retrieves across text, tables, images, and audio, often via a shared multi-modal embedding space.
+    \item \textbf{Long-Context / Long RAG:} retrieves larger, coherent units and leans on long-context LLMs, reducing fragmentation from aggressive chunking.
+\end{itemize}
+
+\section{Failure Modes and Limitations of Naive RAG}
+The baseline is deliberately simple, and its weaknesses motivate the rest of the book:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.9]
+    \draw[->, codegray] (0,0) -- (6.5,0);
+    \draw[->, codegray] (0,0) -- (0,4);
+    % retrieved (near query) but wrong
+    \foreach \p in {(1.2,3.0),(1.6,3.4),(0.9,2.7)} \fill[primary] \p circle (2.5pt);
+    \node[note, text=primary] at (1.9,3.9) {top-$K$ retrieved};
+    % query
+    \fill[codegreen] (1.3,2.4) circle (3pt);
+    \node[note, text=codegreen] at (2.4,2.2) {query};
+    % the true answer, far away -> missed
+    \fill[codepurple] (5.4,0.8) circle (3.5pt);
+    \node[note, text=codepurple, align=center] at (5.0,1.6) {true answer\\(never retrieved)};
+    \draw[dashed, codepurple] (1.3,2.4) -- (5.4,0.8);
+\end{tikzpicture}
+\caption{The \emph{retrieval miss}: when the answer lies outside the top-$K$ neighborhood, no prompting can recover it. Hybrid search, query transforms, and re-ranking widen the net.}
+\end{figure}
+\begin{itemize}
+    \item \textbf{Retrieval miss:} the answer chunk is never retrieved, so no prompt engineering can recover it (fixed by hybrid search, query transforms, re-ranking).
+    \item \textbf{Semantic-boundary breakage:} fixed-size chunking severs a fact from its context (fixed by semantic and hierarchical chunking).
+    \item \textbf{Multi-hop failure:} questions requiring chained facts defeat single-shot vector search (fixed by Graph and Agentic RAG).
+    \item \textbf{Lost in the middle:} relevant chunks buried in a long context are ignored (fixed by re-ranking and compression).
+    \item \textbf{No self-correction:} a single pass cannot detect or repair a bad retrieval (fixed by Self-/Corrective/Agentic RAG).
+    \item \textbf{Ungrounded generation:} without strict prompting the model may answer from parametric memory instead of context (mitigated by disciplined augmentation and evaluated in Chapter 7).
+\end{itemize}
+
+\section{The Python Toolchain and Prerequisites}
+Before building Mini-Project 1, this section catalogs every library the chapter relies on---what it does, why it is needed, what could replace it---and the background knowledge required to use them fluently.
+
+\subsection{Prerequisites}
+To follow and extend the mini-projects you should be comfortable with the following. Treat any gaps here as study targets before proceeding.
+\begin{itemize}
+    \item \textbf{Python 3.9+ fundamentals:} functions, classes, list/dict comprehensions, decorators, and \texttt{typing} hints (the code uses \texttt{Literal}, \texttt{TypedDict}, and Pydantic models in later chapters).
+    \item \textbf{Environments and packaging:} creating an isolated virtual environment (\texttt{venv}, \texttt{conda}, or \texttt{uv}) and installing pinned dependencies with \texttt{pip}. Mixing global and project packages is the most common source of import errors.
+    \item \textbf{Secrets management:} reading API keys from environment variables rather than hardcoding them. Never commit keys to source control.
+    \item \textbf{Core concepts:} vectors and \emph{cosine similarity} (basic linear algebra), \emph{tokenization} and context windows, \emph{embeddings}, and the request/response shape of an LLM chat API.
+    \item \textbf{Tooling comfort:} running code in a notebook or script, reading tracebacks, and using \texttt{git}. Familiarity with \texttt{async}/\texttt{await} helps for high-throughput pipelines but is not required here.
+\end{itemize}
+
+\subsection{Installation}
+All chapter dependencies install from PyPI. Pin versions in a \texttt{requirements.txt} for reproducibility.
+\begin{lstlisting}[language=bash]
+python -m venv .venv
+# Windows:  .venv\Scripts\activate    |    macOS/Linux: source .venv/bin/activate
+
+pip install langchain langchain-core langchain-community langchain-openai \
+            langchain-text-splitters faiss-cpu pypdf tiktoken openai python-dotenv
+
+# Provide your key via environment variable (do not hardcode it):
+#   Windows PowerShell:  $env:OPENAI_API_KEY = "sk-..."
+#   macOS/Linux:         export OPENAI_API_KEY="sk-..."
+\end{lstlisting}
+
+\subsection{Library-by-Library Reference}
+The table summarizes the stack; the notes below add rationale and alternatives.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{4.2cm}p{6cm}p{4.4cm}@{}}
+\toprule
+\textbf{Library} & \textbf{Role in this chapter} & \textbf{Common alternatives} \\
+\midrule
+\texttt{langchain} & Orchestration: chains that wire retriever + prompt + LLM & LlamaIndex, Haystack, DSPy, hand-rolled \\
+\texttt{langchain-core} & Base abstractions: Runnables, prompt templates, messages & (internal; not usually swapped) \\
+\texttt{langchain-community} & Third-party integrations: \texttt{PyPDFLoader}, FAISS, BM25 & provider-specific SDKs \\
+\texttt{langchain-openai} & OpenAI chat model and embeddings adapters & langchain-anthropic, -google-genai, -huggingface \\
+\texttt{langchain-text-splitters} & Chunking (\texttt{RecursiveCharacterTextSplitter}) & semantic-text-splitter, spaCy, NLTK, custom \\
+\texttt{faiss-cpu} & In-memory vector similarity (ANN) index & Chroma, Qdrant, Weaviate, pgvector, hnswlib \\
+\texttt{pypdf} & PDF text extraction under \texttt{PyPDFLoader} & PyMuPDF, pdfplumber, pdfminer.six, Unstructured \\
+\texttt{tiktoken} & Token counting for chunk sizing and cost estimates & HuggingFace tokenizers \\
+\texttt{openai} & Low-level HTTP client the OpenAI adapters call & provider SDKs (Anthropic, Google) \\
+\texttt{python-dotenv} & Loads API keys from a \texttt{.env} file & OS env vars, secret managers \\
+\bottomrule
+\end{tabular}
+\caption{The Chapter 1 Python stack at a glance.}
+\end{table}
+
+\subsubsection*{LangChain (\texttt{langchain}, \texttt{langchain-core})}
+\textbf{What it does:} provides the composition layer---\texttt{Runnable} pipelines, prompt templates, and prebuilt chains such as \texttt{create\_retrieval\_chain}---so retrieval and generation snap together with the \texttt{|} operator. \textbf{Why it is needed:} it removes boilerplate around prompting, output parsing, and passing retrieved documents into the model. \textbf{Alternatives:} \emph{LlamaIndex} (data-centric, strong indexing abstractions), \emph{Haystack} (production pipelines), \emph{DSPy} (declarative, optimizable prompts), or no framework at all (call the model API directly for maximum control). \textbf{Notes:} LangChain is split into small packages (\texttt{-core}, \texttt{-community}, provider packages) to keep dependencies light; install only what you use. The API surface moves quickly, so pin versions.
+
+\subsubsection*{\texttt{langchain-community}}
+\textbf{What it does:} houses the large catalog of third-party integrations---document loaders (\texttt{PyPDFLoader}), vector-store wrappers (\texttt{FAISS}, \texttt{Chroma}), and retrievers (\texttt{BM25Retriever}). \textbf{Why it is needed:} it is where the concrete loaders and stores used by the mini-project live. \textbf{Alternatives:} call each underlying SDK directly (e.g., \texttt{faiss} and \texttt{pypdf}) and wrap them yourself. \textbf{Notes:} community integrations vary in maturity; check that the specific loader/store you pick is actively maintained.
+
+\subsubsection*{\texttt{langchain-openai}}
+\textbf{What it does:} adapts OpenAI's chat models (\texttt{ChatOpenAI}) and embedding models (\texttt{OpenAIEmbeddings}) to the LangChain interface. \textbf{Why it is needed:} it supplies both the generator and the embedding function for indexing. \textbf{Alternatives:} \texttt{langchain-anthropic}, \texttt{langchain-google-genai}, \texttt{langchain-huggingface} for open models, or \texttt{langchain-ollama} to run models locally. \textbf{Notes:} embeddings and chat model can come from different providers; you are not locked to one vendor for both.
+
+\subsubsection*{\texttt{langchain-text-splitters}}
+\textbf{What it does:} implements chunking strategies; the baseline uses \texttt{RecursiveCharacterTextSplitter}, which splits on a priority list of separators (paragraphs, then lines, then words). \textbf{Why it is needed:} documents must be broken into embeddable, retrievable units. \textbf{Alternatives:} \emph{semantic-text-splitter} (embedding-distance boundaries), \emph{spaCy}/\emph{NLTK} for sentence-aware splitting, \emph{Unstructured} for layout-aware splitting, or a custom splitter. \textbf{Notes:} chunk size and overlap are the highest-leverage knobs in a naive pipeline (see Chapter 2).
+
+\subsubsection*{FAISS (\texttt{faiss-cpu})}
+\textbf{What it does:} Facebook AI Similarity Search---a high-performance library for nearest-neighbor search over dense vectors, with exact and approximate (HNSW, IVF, PQ) indexes. \textbf{Why it is needed:} it stores chunk embeddings and answers ``which chunks are closest to this query?'' in milliseconds. \textbf{Alternatives:} \emph{Chroma} (developer-friendly, persistent), \emph{Qdrant}/\emph{Weaviate}/\emph{Milvus} (server-based, filtering + scale), \emph{Pinecone} (managed cloud), \emph{pgvector} (Postgres extension), or \emph{hnswlib}/\emph{Annoy} (lightweight). \textbf{Notes:} \texttt{faiss-cpu} is in-memory and single-node; install \texttt{faiss-gpu} for GPU acceleration and switch to a server store when the corpus outgrows RAM or needs metadata filtering.
+
+\subsubsection*{\texttt{pypdf}}
+\textbf{What it does:} extracts text (and metadata) from PDF files; it is the engine behind \texttt{PyPDFLoader}. \textbf{Why it is needed:} the sample corpus is a PDF and must be turned into text. \textbf{Alternatives:} \emph{PyMuPDF} (fast, better layout), \emph{pdfplumber} (tables), \emph{pdfminer.six} (fine-grained control), \emph{Unstructured} (mixed document types), or OCR (\emph{Tesseract}, \emph{Amazon Textract}) for scanned PDFs. \textbf{Notes:} \texttt{pypdf} handles clean digital PDFs well but struggles with complex layouts and scanned images---choose a layout- or OCR-aware loader for those.
+
+\subsubsection*{\texttt{tiktoken}}
+\textbf{What it does:} OpenAI's fast byte-pair-encoding tokenizer. \textbf{Why it is needed:} chunk sizes and API costs are measured in tokens, not characters; token-accurate splitting prevents context-window overflows. \textbf{Alternatives:} HuggingFace \texttt{tokenizers} for non-OpenAI models. \textbf{Notes:} match the tokenizer to the model you actually call.
+
+\subsubsection*{\texttt{openai} and \texttt{python-dotenv}}
+\textbf{What they do:} \texttt{openai} is the official HTTP client the LangChain OpenAI adapters call under the hood; \texttt{python-dotenv} loads variables from a \texttt{.env} file into the environment. \textbf{Why they are needed:} the first performs the actual API requests; the second keeps API keys out of source code. \textbf{Alternatives:} provider-specific SDKs; OS-level environment variables or a dedicated secrets manager instead of \texttt{.env}. \textbf{Notes:} add \texttt{.env} to \texttt{.gitignore} so credentials are never committed.
+
+\section{Mini-Project 1.1: Naive RAG for Document Q\&A}
+\textbf{Objective:} Build a foundational RAG pipeline from scratch using FAISS and LangChain.
+
+\subsection*{Architecture}
+1. Load a PDF document using \texttt{PyPDFLoader}.\\
+2. Split text into chunks using \texttt{RecursiveCharacterTextSplitter}.\\
+3. Embed chunks using OpenAI embeddings and store in FAISS.\\
+4. Construct a standard QA chain.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.6cm and 1.6cm, every node/.style={font=\scriptsize}]
+    % Top row: build the index (left to right)
+    \node[doc] (pdf) {PDF};
+    \node[stage, right=of pdf] (split) {Recursive\\splitter};
+    \node[stage, right=of split] (emb) {OpenAI\\embeddings};
+    \node[store, right=of emb] (faiss) {FAISS};
+    % Bottom row: answer the query (U-shaped, right to left)
+    \node[stage, below=2cm of faiss] (chain) {retrieval\\chain};
+    \node[stage, left=of chain, fill=primary!12] (gpt) {ChatOpenAI\\(gpt-4o)};
+    \node[doc, left=of gpt] (ans) {Answer};
+    \node[doc, right=of chain] (q) {Question};
+    \draw[arrow] (pdf) -- (split);
+    \draw[arrow] (split) -- (emb);
+    \draw[arrow] (emb) -- (faiss);
+    \draw[arrow] (faiss) -- node[note, right]{vectors} (chain);
+    \draw[arrow] (q) -- (chain);
+    \draw[arrow] (chain) -- (gpt);
+    \draw[arrow] (gpt) -- (ans);
+\end{tikzpicture}
+\caption{Mini-Project 1.1 data flow, mapping each step of the code below to a pipeline stage.}
+\end{figure}
+
+\subsection*{Python Implementation}
+\begin{lstlisting}
+import os
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from langchain_community.vectorstores import FAISS
+from langchain.chains import create_retrieval_chain
+from langchain.chains.combine_documents import create_stuff_documents_chain
+from langchain_core.prompts import ChatPromptTemplate
+
+# 1. Ingestion
+loader = PyPDFLoader("sample_handbook.pdf")
+docs = loader.load()
+
+# 2. Chunking
+text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+splits = text_splitter.split_documents(docs)
+
+# 3. Vector Store
+vectorstore = FAISS.from_documents(documents=splits, embedding=OpenAIEmbeddings())
+retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
+
+# 4. Chain Construction
+llm = ChatOpenAI(model="gpt-4o")
+system_prompt = (
+    "You are an assistant for question-answering tasks. "
+    "Use the following pieces of retrieved context to answer the question. "
+    "If you don't know the answer, say that you don't know."
+    "\n\n{context}"
+)
+prompt = ChatPromptTemplate.from_messages([
+    ("system", system_prompt),
+    ("human", "{input}"),
+])
+question_answer_chain = create_stuff_documents_chain(llm, prompt)
+rag_chain = create_retrieval_chain(retriever, question_answer_chain)
+
+# 5. Execution
+response = rag_chain.invoke({"input": "What are the key policies mentioned?"})
+print(response["answer"])
+\end{lstlisting}
+
+\subsection*{Experiments to Try}
+To build intuition before moving on, vary one factor at a time and observe the effect on answer quality:
+\begin{itemize}
+    \item Change \texttt{chunk\_size} (e.g., 500 vs.\ 1500) and \texttt{chunk\_overlap}; note precision versus context trade-offs.
+    \item Change $K$ in \texttt{search\_kwargs} and watch for the lost-in-the-middle effect at large $K$.
+    \item Ask a multi-hop question and observe where naive retrieval breaks down---this motivates Chapters 5 and 6.
+\end{itemize}
+
+\section{Further Mini-Projects}
+Mini-Project 1.1 is deliberately minimal. The five extensions below turn it into something closer to a real system---each isolates one production concern and can be built in an hour on top of the baseline.
+
+\subsection{Mini-Project 1.2: Persisting the Vector Index}
+\textbf{Objective:} Re-embedding a corpus on every run is slow and expensive. Build the index once, save it to disk, and reload it in a fresh process.
+\begin{lstlisting}
+# Build once and persist
+vectorstore = FAISS.from_documents(splits, OpenAIEmbeddings())
+vectorstore.save_local("faiss_index")
+
+# In a later run / different process, load instead of re-embedding
+loaded = FAISS.load_local(
+    "faiss_index",
+    OpenAIEmbeddings(),
+    allow_dangerous_deserialization=True,  # you trust this local file
+)
+retriever = loaded.as_retriever(search_kwargs={"k": 3})
+\end{lstlisting}
+\textbf{Key idea:} indexing is an offline, cacheable step; only retrieval and generation must run per query. For server-based stores (Chroma, Qdrant) persistence is automatic via a \texttt{persist\_directory} or the server itself.
+
+\subsection{Mini-Project 1.3: Answers with Source Citations}
+\textbf{Objective:} An enterprise answer is only trustworthy if it is attributable. Return the source documents alongside the answer and surface their metadata.
+\begin{lstlisting}
+# create_retrieval_chain already returns the retrieved docs under "context"
+response = rag_chain.invoke({"input": "What is the refund policy?"})
+
+print(response["answer"])
+print("\nSources:")
+for doc in response["context"]:
+    src = doc.metadata.get("source", "unknown")
+    page = doc.metadata.get("page", "?")
+    print(f"  - {src} (page {page})")
+\end{lstlisting}
+\textbf{Key idea:} preserve rich metadata at load time (Section on ingestion) so it can be cited at answer time. Prompting the model to emit inline markers such as \texttt{[1]}, \texttt{[2]} that map to these sources further improves auditability.
+
+\subsection{Mini-Project 1.4: A Local, No-API-Key RAG Stack}
+\textbf{Objective:} Remove the dependency on paid cloud APIs for privacy and cost. Swap OpenAI embeddings for a local sentence-transformer, Chroma for storage, and a local LLM served by Ollama.
+\begin{lstlisting}
+# pip install langchain-huggingface sentence-transformers chromadb langchain-ollama
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_community.vectorstores import Chroma
+from langchain_ollama import ChatOllama
+
+embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+vectorstore = Chroma.from_documents(splits, embeddings, persist_directory="chroma_db")
+retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
+
+llm = ChatOllama(model="llama3.1")  # runs fully on your machine
+# ... reuse the same prompt + create_retrieval_chain as Mini-Project 1.1
+\end{lstlisting}
+\textbf{Key idea:} every component in a RAG pipeline is swappable behind a common interface. Nothing about the architecture is tied to a specific vendor---only the adapter classes change.
+
+\subsection{Mini-Project 1.5: Conversational RAG with Memory}
+\textbf{Objective:} Real users ask follow-ups (``and what about part-time staff?''). Make retrieval history-aware so a pronoun-laden follow-up is rewritten into a standalone query before search.
+\begin{lstlisting}
+from langchain.chains import create_history_aware_retriever
+from langchain_core.prompts import MessagesPlaceholder
+from langchain_core.messages import HumanMessage, AIMessage
+
+contextualize_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Given the chat history and the latest question, rewrite it as a "
+               "standalone question. Do NOT answer it."),
+    MessagesPlaceholder("chat_history"),
+    ("human", "{input}"),
+])
+history_aware_retriever = create_history_aware_retriever(llm, retriever, contextualize_prompt)
+
+# Combine with the existing question-answer chain
+rag_chain = create_retrieval_chain(history_aware_retriever, question_answer_chain)
+
+chat_history = []
+q1 = "What is the vacation policy?"
+r1 = rag_chain.invoke({"input": q1, "chat_history": chat_history})
+chat_history += [HumanMessage(content=q1), AIMessage(content=r1["answer"])]
+
+# Follow-up relies on history to resolve "they"
+r2 = rag_chain.invoke({"input": "Does it apply to interns?", "chat_history": chat_history})
+print(r2["answer"])
+\end{lstlisting}
+\textbf{Key idea:} multi-turn RAG separates \emph{query understanding} (rewrite using history) from \emph{retrieval} (always over standalone queries), which keeps the vector search accurate across a conversation.
+
+\subsection{Mini-Project 1.6: A Shareable Chat Web App}
+\textbf{Objective:} Wrap the pipeline in a minimal web UI so it can be demoed---and screenshotted for a portfolio---in a few lines.
+\begin{lstlisting}
+# pip install gradio
+import gradio as gr
+
+def respond(message, history):
+    result = rag_chain.invoke({"input": message})
+    sources = "\n".join(f"- {d.metadata.get('source','?')}" for d in result["context"])
+    return f"{result['answer']}\n\n**Sources:**\n{sources}"
+
+gr.ChatInterface(
+    respond,
+    title="Document Q&A (RAG)",
+    description="Ask questions about the indexed handbook.",
+).launch()
+\end{lstlisting}
+\textbf{Key idea:} a thin presentation layer turns a script into a product. The same \texttt{rag\_chain} powers a notebook, a REST API, or a chat UI unchanged.
+
+\section{Interview Q\&A: Solidify Your Understanding}
+Use these questions to pressure-test your grasp of the baseline. They mirror what a senior RAG interview probes: not just \emph{what} each piece does, but \emph{why}, \emph{when it fails}, and \emph{what you would change}.
+
+\subsection{Fundamentals}
+\begin{enumerate}
+    \item \textbf{Q: What problem does RAG solve that fine-tuning does not?}\\
+    A: RAG externalizes knowledge, so facts can be updated by re-indexing rather than retraining, and answers become attributable to sources. Fine-tuning changes \emph{behavior/style} and bakes knowledge into weights, which is costly to update and hard to cite. They are complementary: fine-tune for form, retrieve for facts.
+    \item \textbf{Q: Walk me through the three phases of standard RAG.}\\
+    A: Indexing (load $\rightarrow$ chunk $\rightarrow$ embed $\rightarrow$ store), performed offline; retrieval (embed the query, fetch top-$K$ similar chunks); and generation (condition the LLM on the retrieved context). Answer quality is upper-bounded by retrieval quality.
+    \item \textbf{Q: Why does the phrase ``garbage in, garbage out'' apply doubly to RAG?}\\
+    A: A generator cannot use evidence that was never retrieved, and it cannot compensate for poorly parsed or badly chunked source text. Both retrieval failures and ingestion failures propagate directly into the answer.
+\end{enumerate}
+
+\subsection{Chunking and Embeddings}
+\begin{enumerate}
+    \item \textbf{Q: How do you choose chunk size and overlap?}\\
+    A: It is an empirical trade-off. Smaller chunks give sharper embeddings and better precision but risk losing context; larger chunks preserve context but dilute the signal and waste the context window. Overlap prevents facts from being split at boundaries. Tune on a representative question set and measure retrieval recall.
+    \item \textbf{Q: What is the difference between symmetric and asymmetric embeddings?}\\
+    A: Symmetric models compare like-with-like (query$\leftrightarrow$query); asymmetric models are trained for short-query-to-long-passage retrieval, which matches the RAG use case. Using the wrong type degrades recall.
+    \item \textbf{Q: Cosine vs.\ dot product vs.\ Euclidean---when does it matter?}\\
+    A: On L2-normalized vectors cosine and Euclidean rank identically, and cosine equals the dot product. It matters when vectors are unnormalized: dot product then rewards magnitude. Match the metric to how the embedding model was trained.
+\end{enumerate}
+
+\subsection{Retrieval and Generation}
+\begin{enumerate}
+    \item \textbf{Q: Dense vs.\ sparse retrieval---why not always use dense?}\\
+    A: Dense captures meaning but can miss exact tokens (IDs, error codes, rare names) that sparse BM25 nails. Hybrid search combines both; dense alone is a common source of ``it couldn't find the obvious keyword'' failures.
+    \item \textbf{Q: What is the ``lost in the middle'' effect and how do you mitigate it?}\\
+    A: LLMs attend less to information buried in the middle of a long context, so stuffing many chunks can hide the answer. Mitigate with re-ranking (keep the best few), compression, and ordering the most relevant chunks at the edges.
+    \item \textbf{Q: How do you stop the model from hallucinating when context is missing?}\\
+    A: Instruct it to answer only from context and to say ``I don't know'' otherwise, lower the temperature, request citations, and evaluate faithfulness. Grounding is a prompt-plus-evaluation discipline, not a single switch.
+    \item \textbf{Q: Why increase $K$ carefully rather than maximally?}\\
+    A: Larger $K$ raises recall but adds noise, cost, latency, and lost-in-the-middle risk. Over-retrieve then re-rank down is usually better than a large raw $K$.
+\end{enumerate}
+
+\subsection{Evaluation, Production, and Design}
+\begin{enumerate}
+    \item \textbf{Q: How would you measure whether your RAG system is good?}\\
+    A: Separate retrieval metrics (context precision/recall) from generation metrics (faithfulness, answer relevance). Frameworks like Ragas quantify these on a labeled set; without measurement you cannot tell whether a change helped.
+    \item \textbf{Q: A user reports a wrong answer. How do you debug it?}\\
+    A: Inspect the retrieved chunks first. If the answer text is absent, it is a retrieval problem (chunking, embeddings, $K$, hybrid search). If it is present but the model ignored or misused it, it is a generation/prompting problem.
+    \item \textbf{Q: How do you keep the index fresh as documents change?}\\
+    A: Treat indexing as a pipeline: detect changed documents, re-chunk and re-embed only those, and upsert by stable IDs. Full re-indexing is a fallback, not the steady state.
+    \item \textbf{Q: When is RAG the wrong tool?}\\
+    A: For tasks needing global reasoning over an entire corpus, heavy multi-hop logic (better with Graph RAG), purely stylistic transformation (fine-tuning), or when the knowledge already fits reliably in the prompt/context window.
+    \item \textbf{Q: How would you scale this baseline to millions of documents?}\\
+    A: Move from in-memory FAISS to a server-based store with ANN indexing and metadata filtering, add hybrid retrieval and re-ranking, cache embeddings, batch ingestion, and monitor retrieval quality and latency in production.
+\end{enumerate}
+\section{Choosing a Variant: Pitfalls and Trade-offs}
+The variants in this book are responses to specific failure modes, not a ranking. Use the symptom you observe to pick the next technique to try.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{5.6cm}p{7.2cm}@{}}
+\toprule
+\textbf{Symptom} & \textbf{Technique to try} \\
+\midrule
+Facts split across chunks; poor recall & Advanced chunking (Ch.~2): semantic / parent-child \\
+Query too vague or malformed & Query transformation (Ch.~3): multi-query, HyDE, step-back \\
+Right answer retrieved but buried & Re-ranking + hybrid search (Ch.~4) \\
+Needs multi-hop / global reasoning & Graph RAG (Ch.~5) \\
+Needs tools, APIs, or self-correction & Agentic RAG (Ch.~6) \\
+Can't tell if a change helped & Evaluation harness (Ch.~7) \\
+\bottomrule
+\end{tabular}
+\caption{A symptom-driven map from failure mode to RAG technique.}
+\end{table}
+
+\begin{pitfall}
+\textbf{``More retrieval is always better.''} Raising $K$ or chunk size to be safe increases token cost, dilutes the prompt, and worsens the lost-in-the-middle effect. Retrieval quality, not quantity, bounds answer quality---optimize precision before volume.
+\end{pitfall}
+
+\begin{tipbox}
+\textbf{Measure it.} Before adopting any variant, build a small labeled question/source set and record baseline retrieval hit-rate and answer faithfulness. Adopt a technique only when it shows a measured lift on \emph{your} corpus.
+\end{tipbox}
+
+\section{Further Reading}
+The original RAG formulation is due to Lewis et al.~\cite{lewis2020rag}; dense retrieval foundations appear in Karpukhin et al.~\cite{karpukhin2020dpr} and REALM~\cite{guu2020realm}. For a broad survey of the field, see Gao et al.~\cite{gao2023survey}.
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item RAG externalizes knowledge so it can be updated, attributed, and kept private.
+    \item Answer quality is upper-bounded by retrieval quality; optimizing the retriever usually beats optimizing the prompt.
+    \item Every pipeline stage---loading, chunking, embedding, retrieval, augmentation, generation---is a tunable decision point.
+    \item The many RAG variants are responses to specific failure modes of the naive baseline, not competing brands.
+\end{itemize}
+
+\section{Exercises}
+\begin{enumerate}
+    \item \textbf{(Conceptual)} Explain why a RAG system's answer quality is upper-bounded by its retrieval quality. Give a concrete example in which even a flawless LLM still produces a wrong answer.
+    \item \textbf{(Practical)} Modify the baseline pipeline to print each retrieved chunk together with its similarity score. Run a query whose answer is \emph{not} in the corpus and describe how the output tells you this is a retrieval problem, not a generation problem.
+    \item \textbf{(Design)} A team proposes eliminating hallucinations by switching to a larger LLM. Argue whether this addresses the root cause, and state what you would change instead.
+\end{enumerate}

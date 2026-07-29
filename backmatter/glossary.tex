@@ -1,0 +1,54 @@
+\chapter*{Glossary and Notation}
+\addcontentsline{toc}{chapter}{Glossary and Notation}
+\markboth{Glossary and Notation}{Glossary and Notation}
+
+This reference collects the terms and symbols used throughout the book.
+
+\section*{Notation}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Symbol} & \textbf{Meaning} \\
+\midrule
+$\mathbf{v} \in \mathbb{R}^d$ & An embedding vector of dimension $d$ \\
+$\lVert \mathbf{v} \rVert$ & Euclidean norm (length) of $\mathbf{v}$ \\
+$\mathbf{a} \cdot \mathbf{b}$ & Dot product of two vectors \\
+$\cos(\theta)$ & Cosine similarity between two vectors \\
+$K$ & Number of documents retrieved (top-$K$) \\
+$P(A \mid B)$ & Probability of $A$ given $B$ \\
+$\mathbb{E}[X]$ & Expected value of $X$ \\
+Recall@$K$ & Fraction of queries whose gold document is in the top $K$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section*{Glossary}
+\begin{description}
+    \item[Agentic RAG] A RAG pipeline expressed as a cyclic, decision-making loop in which an LLM can rewrite queries, call tools, and self-correct rather than running a fixed chain.
+    \item[BM25] A classic sparse, keyword-based ranking function; strong for exact and rare-term matches.
+    \item[Chunking] Splitting source documents into smaller passages before embedding and indexing.
+    \item[Context window] The maximum number of tokens an LLM can attend to in a single request.
+    \item[Cosine similarity] A similarity measure equal to the cosine of the angle between two vectors; the default for comparing text embeddings.
+    \item[Cross-encoder] A re-ranking model that jointly encodes a (query, document) pair to score relevance with high precision.
+    \item[Dense retrieval] Retrieval using learned embedding vectors and nearest-neighbor search.
+    \item[Embedding] A fixed-length vector representation of text such that semantically similar texts are close in vector space.
+    \item[Faithfulness] The degree to which a generated answer is grounded in the retrieved context (absence of hallucination).
+    \item[Graph RAG] A RAG variant that retrieves over an entity-relationship knowledge graph to support multi-hop and global reasoning.
+    \item[Hallucination] A fluent but unsupported or false statement produced by an LLM.
+    \item[Hybrid search] Combining sparse (e.g., BM25) and dense retrieval, typically fused with reciprocal rank fusion.
+    \item[HyDE] Hypothetical Document Embeddings; a query transformation that embeds an LLM-generated hypothetical answer to improve retrieval.
+    \item[Indexing] The pipeline stage that loads, chunks, embeds, and stores documents for later retrieval.
+    \item[Lost in the middle] The tendency of LLMs to under-use information placed in the middle of a long context.
+    \item[Parent-child retrieval] Indexing small child chunks for precise matching while returning their larger parent document for generation context.
+    \item[Prompt injection] An attack that plants malicious instructions in user input or retrieved content to subvert the model.
+    \item[Ragas] A reference-free framework for evaluating RAG retrieval and generation quality.
+    \item[Re-ranking] Reordering an initial candidate set by true relevance, usually with a cross-encoder.
+    \item[Reciprocal rank fusion (RRF)] A method to merge multiple ranked lists by summing $1/(\text{rank})$ contributions.
+    \item[Retrieval-Augmented Generation (RAG)] Conditioning an LLM's output on evidence retrieved from an external knowledge base at query time.
+    \item[Semantic chunking] Splitting text at points where the embedding signal shifts, so each chunk holds one coherent idea.
+    \item[Sparse retrieval] Retrieval based on term-frequency signals (e.g., BM25) rather than dense vectors.
+    \item[Top-$K$] The $K$ highest-scoring documents returned by a retriever.
+    \item[Vector store] A database that indexes embeddings for approximate nearest-neighbor search (e.g., FAISS, Chroma, Qdrant).
+\end{description}

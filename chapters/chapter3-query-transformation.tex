@@ -1,0 +1,231 @@
+\chapter{Pre-Retrieval: Query Transformation \& Routing}
+\index{query transformation}\index{multi-query expansion}\index{HyDE}%
+\index{step-back prompting}\index{semantic routing}\index{reciprocal rank fusion}%
+\begin{objectives}
+\begin{itemize}
+    \item Explain how ambiguous or malformed queries degrade retrieval before it even begins.
+    \item Implement multi-query expansion, HyDE, and step-back prompting to reshape queries.
+    \item Route queries to specialized indices with semantic routing.
+    \item Combine transformed-query results with fusion methods such as reciprocal rank fusion.
+\end{itemize}
+\end{objectives}
+\section{Query Optimization}
+User queries are often ambiguous or malformed. Pre-retrieval techniques manipulate the query before it hits the vector database.
+\begin{itemize}
+    \item \textbf{Query Expansion (Multi-Query):} Generating N variations of the query.
+    \item \textbf{Query Rewriting (HyDE):} Generating a Hypothetical Document Embedding to capture expected answer semantics.
+    \item \textbf{Semantic Routing:} Directing the query to different specialized indices (e.g., Code Index vs. HR Index).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.5cm and 1.5cm, every node/.style={font=\footnotesize}]
+    \node[doc] (q) {Query};
+    \node[stage, right=of q, fill=primary!12] (llm) {LLM};
+    \node[doc, right=2cm of llm] (q1) {variant 1};
+    \node[doc, below=of q1] (q2) {variant 2};
+    \node[doc, above=of q1] (q0) {variant 3};
+    \node[store, right=of q1] (vs) {Index};
+    \node[stage, right=of vs] (u) {Union +\\dedup};
+    \draw[arrow] (q) -- (llm);
+    \draw[arrow] (llm) -- (q0);
+    \draw[arrow] (llm) -- (q1);
+    \draw[arrow] (llm) -- (q2);
+    \draw[arrow] (q0) -- (vs);
+    \draw[arrow] (q1) -- (vs);
+    \draw[arrow] (q2) -- (vs);
+    \draw[arrow] (vs) -- (u);
+\end{tikzpicture}
+\caption{Multi-query expansion: the LLM rewrites one query into several, each is retrieved, and the results are merged---raising recall for ambiguous phrasings.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.7cm and 1.6cm, every node/.style={font=\footnotesize}]
+    \node[doc] (q) {Query};
+    \node[stage, right=of q, fill=primary!12] (router) {Router\\(LLM tool call)};
+    \node[store, right=2cm of router] (vs) {Vector store};
+    \node[store, above=of vs] (web) {Web search};
+    \node[stage, below=of vs, fill=backcolour] (sql) {SQL database};
+    \draw[arrow] (q) -- (router);
+    \draw[arrow] (router) -- node[note, above]{semantic} (vs);
+    \draw[arrow] (router) -- node[note, above]{fresh facts} (web);
+    \draw[arrow] (router) -- node[note, below]{structured} (sql);
+\end{tikzpicture}
+\caption{Semantic routing: a classifier LLM sends each query to the data source best suited to answer it.}
+\end{figure}
+
+\section{Mini-Project 3.1: Multi-Index Semantic Router}
+\textbf{Objective:} Route user queries dynamically between a vector database and a SQL database using LLM function calling.
+
+\begin{lstlisting}
+from typing import Literal
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.pydantic_v1 import BaseModel, Field
+
+class RouteQuery(BaseModel):
+    """Route a user query to the most relevant data source."""
+    datasource: Literal["vectorstore", "sql_database"] = Field(
+        ...,
+        description="Given a user question choose to route it to a vectorstore or a sql database.",
+    )
+
+llm_with_tools = llm.bind_tools([RouteQuery])
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "You are an expert at routing a user question to a vectorstore or sql database."),
+    ("human", "{question}"),
+])
+
+router = prompt | llm_with_tools
+
+# Test routing
+result = router.invoke({"question": "Show me the distribution of users by country in the database"})
+print(result.tool_calls[0]['args']['datasource']) # Output: sql_database
+\end{lstlisting}
+
+\section{The Python Toolchain and Prerequisites}
+Query transformation is mostly prompt engineering plus structured output; the toolchain is light.
+
+\subsection{Prerequisites}
+\begin{itemize}
+    \item \textbf{Chapter 1 pipeline:} you need a working retriever to feed transformed queries into.
+    \item \textbf{Structured output / tool calling:} understand how an LLM can be constrained to emit a typed object (function/tool calling), which powers routing.
+    \item \textbf{Pydantic basics:} routes and decompositions are defined as Pydantic models with typed fields.
+    \item \textbf{Prompt design:} these techniques live or die by prompt quality---be comfortable iterating on instructions.
+\end{itemize}
+
+\subsection{Library-by-Library Reference}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{3.4cm}p{4.4cm}p{4.1cm}@{}}
+\toprule
+\textbf{Library} & \textbf{Role in this chapter} & \textbf{Alternatives} \\
+\midrule
+\texttt{langchain-core} & prompt templates, \texttt{pydantic} schemas, output parsers & raw API + manual JSON parsing \\
+\texttt{langchain-openai} & \texttt{bind\_tools} for typed routing decisions & Anthropic/Google tool calling \\
+\texttt{langchain} & \texttt{MultiQueryRetriever}, chaining utilities & custom fan-out logic \\
+\texttt{pydantic} & typed route/decomposition models & \texttt{dataclasses} + validation \\
+\bottomrule
+\end{tabular}
+\caption{Chapter 3 toolchain.}
+\end{table}
+
+\textbf{Tool/function calling} (via \texttt{bind\_tools}) is the key capability: it forces the model to return a validated \texttt{RouteQuery} object instead of free text, making routing deterministic to parse. \emph{Alternatives} include prompting for JSON and parsing it, but tool calling is more robust. \textbf{\texttt{MultiQueryRetriever}} automates the ``generate N variants, retrieve each, merge'' loop shown above; you can implement the same by hand for full control over fusion.
+
+\section{Further Mini-Projects}
+Mini-Project 3.1 routes queries. These add the query-rewriting family.
+
+\subsection{Mini-Project 3.2: Multi-Query Expansion}
+\textbf{Objective:} Automatically generate query variants and merge their results to raise recall.
+\begin{lstlisting}
+from langchain.retrievers.multi_query import MultiQueryRetriever
+
+mq_retriever = MultiQueryRetriever.from_llm(
+    retriever=vectorstore.as_retriever(search_kwargs={"k": 3}),
+    llm=llm,
+)
+docs = mq_retriever.invoke("How do I appeal a rejected expense?")
+\end{lstlisting}
+\textbf{Key idea:} one phrasing may miss relevant chunks; several phrasings cover more of the semantic space.
+
+\subsection{Mini-Project 3.3: HyDE (Hypothetical Document Embeddings)}
+\textbf{Objective:} Retrieve using the embedding of a hypothetical \emph{answer} rather than the question, aligning query and passage semantics.
+\begin{lstlisting}
+from langchain_core.output_parsers import StrOutputParser
+
+hyde_prompt = ChatPromptTemplate.from_template(
+    "Write a short passage that would answer this question:\n{question}"
+)
+generate_doc = hyde_prompt | llm | StrOutputParser()
+
+hypothetical = generate_doc.invoke({"question": "What is the refund window?"})
+docs = vectorstore.similarity_search(hypothetical, k=4)  # embed the answer, not the query
+\end{lstlisting}
+\textbf{Key idea:} answers look more like the target passages than questions do, so their embeddings retrieve better.
+
+\subsection{Mini-Project 3.4: RAG-Fusion with Reciprocal Rank Fusion}
+\textbf{Objective:} Combine multiple query variants by fusing their ranked lists, rewarding chunks that rank well across variants.
+\begin{lstlisting}
+def reciprocal_rank_fusion(ranked_lists, k=60):
+    scores = {}
+    for docs in ranked_lists:
+        for rank, doc in enumerate(docs):
+            scores[doc.page_content] = scores.get(doc.page_content, 0) + 1 / (k + rank)
+    return sorted(scores, key=scores.get, reverse=True)
+
+variants = generate_variants(query)                 # e.g., via an LLM
+lists = [vectorstore.similarity_search(v, k=5) for v in variants]
+fused = reciprocal_rank_fusion(lists)
+\end{lstlisting}
+\textbf{Key idea:} RRF is a simple, robust way to merge rankings without tuning weights.
+
+\subsection{Mini-Project 3.5: Query Decomposition}
+\textbf{Objective:} Split a complex, multi-part question into sub-questions, retrieve for each, and compose the answer.
+\begin{lstlisting}
+decompose = ChatPromptTemplate.from_template(
+    "Break this question into 2-3 independent sub-questions, one per line:\n{question}"
+) | llm | StrOutputParser()
+
+subqs = decompose.invoke({"question":
+    "How do vacation and sick leave differ for interns versus full-time staff?"
+}).splitlines()
+sub_answers = [rag_chain.invoke({"input": sq})["answer"] for sq in subqs]
+\end{lstlisting}
+\textbf{Key idea:} decomposition turns one hard retrieval into several easy ones, which the LLM then synthesizes.
+
+\subsection{Mini-Project 3.6: Step-Back Prompting}
+\textbf{Objective:} Ask a more general ``step-back'' question first to retrieve foundational context, then answer the specific one.
+\begin{lstlisting}
+step_back = ChatPromptTemplate.from_template(
+    "Given the specific question below, write a broader background question "
+    "whose answer provides useful context:\n{question}"
+) | llm | StrOutputParser()
+
+broad_q = step_back.invoke({"question": "Can a contractor expense a business-class flight?"})
+context = vectorstore.similarity_search(broad_q, k=4)  # retrieve the general policy first
+\end{lstlisting}
+\textbf{Key idea:} grounding a narrow question in broader principles reduces brittle, over-specific retrieval.
+
+\section{Interview Q\&A: Solidify Your Understanding}
+\subsection{Pre-Retrieval Techniques}
+\begin{enumerate}
+    \item \textbf{Q: Why transform the query at all---isn't retrieval the retriever's job?}\\
+    A: User queries are often short, ambiguous, or mismatched to how answers are phrased. Rewriting, expanding, or routing them improves the \emph{inputs} to retrieval, which no amount of downstream ranking can fully fix.
+    \item \textbf{Q: How does HyDE differ from multi-query expansion?}\\
+    A: Multi-query generates several \emph{questions} and retrieves each; HyDE generates a hypothetical \emph{answer} and retrieves with its embedding. HyDE closes the question/passage style gap; multi-query broadens coverage of phrasings.
+    \item \textbf{Q: What is semantic routing and when is it worth the complexity?}\\
+    A: A classifier LLM directs each query to the best source (vector store, SQL, web). It pays off when you have genuinely distinct backends or domains; for a single homogeneous corpus it adds latency without benefit.
+    \item \textbf{Q: Why use tool/function calling for routing instead of parsing text?}\\
+    A: It constrains the model to a validated, typed decision, eliminating brittle string parsing and making the route deterministic to consume.
+    \item \textbf{Q: Explain reciprocal rank fusion and why it is popular.}\\
+    A: RRF scores each document by $\sum 1/(k+\text{rank})$ across lists, so items ranking high in several lists win. It needs no score normalization or weight tuning, making it a robust default for merging retrievers.
+    \item \textbf{Q: When does query decomposition help, and what is its risk?}\\
+    A: It helps multi-hop or multi-part questions by turning one hard retrieval into several easy ones. The risk is added latency/cost and error compounding if a sub-answer is wrong.
+\end{enumerate}
+
+\begin{pitfall}
+\textbf{Expansion noise and latency.} Every extra query variant means another retrieval pass and more candidate chunks to merge---raising latency and, if variants drift off-topic, injecting noise. Cap the number of variants and always fuse with reciprocal rank fusion rather than naive concatenation.
+\end{pitfall}
+
+\begin{tipbox}
+\textbf{Measure it.} Compare recall@$K$ (fraction of questions whose gold source appears in the top $K$) for the raw query versus each transformation. Keep only the transformations that lift recall without a disproportionate latency cost.
+\end{tipbox}
+
+\section{Further Reading}
+HyDE introduces hypothetical document embeddings~\cite{gao2023hyde}; step-back prompting abstracts queries before retrieval~\cite{zheng2023stepback}. Reciprocal rank fusion~\cite{cormack2009rrf} is the standard way to merge results from multiple query variants.
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item Optimizing the query is often cheaper and more effective than optimizing anything downstream.
+    \item Multi-query and RAG-Fusion raise recall; HyDE aligns query and passage semantics; decomposition and step-back handle complex questions.
+    \item Routing sends each query to the right backend---valuable with heterogeneous sources, wasteful without them.
+    \item Tool calling makes structured decisions (routes, sub-questions) reliable to parse.
+\end{itemize}
+
+\section{Exercises}
+\begin{enumerate}
+    \item \textbf{(Conceptual)} Describe one situation where HyDE improves retrieval and one where it can hurt it.
+    \item \textbf{(Practical)} Implement multi-query expansion with reciprocal rank fusion and measure recall@5 against the raw query on a small labeled set.
+    \item \textbf{(Design)} Sketch a semantic router for a corpus containing both HR policies and source code. What signal decides the route, and what is the fallback?
+\end{enumerate}

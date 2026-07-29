@@ -1,0 +1,89 @@
+% backmatter/backcover.tex — back-cover blurb page (matches the front cover).
+\clearpage
+\thispagestyle{empty}
+\definecolor{accent}{rgb}{0.90,0.49,0.13}
+\definecolor{primarydark}{rgb}{0.0,0.2,0.42}
+\definecolor{primarylight}{rgb}{0.86,0.92,0.98}
+
+\begin{center}
+{\color{primary}\rule{\textwidth}{2.5pt}}\\[0.35cm]
+{\LARGE\bfseries\color{primarydark} Mastering Retrieval-Augmented Generation (RAG) in Python}\\[0.30cm]
+{\large\itshape\color{accent} Build systems that retrieve, reason, and cite.}\\[0.30cm]
+{\color{primary}\rule{\textwidth}{2.5pt}}
+\end{center}
+
+\vspace{0.5cm}
+
+\noindent
+Retrieval-Augmented Generation is the backbone of modern, trustworthy LLM
+applications: it grounds answers in real sources, tames hallucination, and lets
+models reason over private knowledge. This guide takes you from a naive
+baseline pipeline to the architectures deployed in production—hierarchical
+chunking, query transformation, hybrid search with re-ranking, knowledge-graph
+RAG, self-correcting agents, and rigorous evaluation—with runnable Python for
+every idea.
+
+\vspace{0.5cm}
+
+\begin{tcolorbox}[colback=primarylight, colframe=primary, arc=3pt,
+                  title={\bfseries What You Will Master}, fonttitle=\large]
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{Standard RAG:} ingestion, embeddings, vector stores, and citation-aware chains.
+  \item \textbf{Advanced Chunking:} parent-document, semantic, and metadata-driven retrieval.
+  \item \textbf{Query Transformation:} routing, multi-query, HyDE, RAG-Fusion, and step-back prompting.
+  \item \textbf{Post-Retrieval:} hybrid search, cross-encoder re-ranking, and beating ``lost in the middle.''
+  \item \textbf{Graph RAG:} LLM-built knowledge graphs, text-to-Cypher, and hybrid graph + vector search.
+  \item \textbf{Agentic RAG:} LangGraph state machines, self-reflection, and corrective (CRAG) loops.
+  \item \textbf{Evaluation:} Ragas metrics, synthetic test sets, and CI quality gates.
+  \item \textbf{Capstone:} a portfolio-ready system that ties every technique together.
+\end{itemize}
+\end{tcolorbox}
+
+\vspace{0.35cm}
+
+\noindent
+\textbf{\color{primarydark} Who this book is for.}\;
+Engineers and data scientists who know Python and want to move from toy demos to
+senior-level RAG systems—complete with diagrams, mini-projects, interview Q\&A,
+and a companion \texttt{code/} folder that runs every example.
+
+\vspace{0.4cm}
+
+\begin{tcolorbox}[colback=white, colframe=primary, arc=3pt,
+                  title={\bfseries About the Author}, fonttitle=\large]
+{\small
+\textbf{PhD Aned Esquerra Arguelles} is a researcher, educator, and applied-AI
+practitioner whose work spans machine and deep learning, data science, big data,
+and mathematical optimization. He holds a PhD in Systems Engineering from the
+Universidad Autónoma de Nuevo León (UANL) in Mexico, where he also earned a
+Master's in Systems Engineering; his graduate training additionally includes
+Educational Technology Management and specializations in e-learning and applied
+informatics.
+
+\vspace{4pt}
+His research sits at the intersection of optimization and artificial
+intelligence. He has published on robust optimization and cutting-and-packing
+problems---most notably ``Lagrangian Approach to Modeling Placement Conditions in
+Optimized Packing Problems'' (\textit{Mobile Networks and Applications}, with
+I.\ Litvinchev, T.\ Romanova, and R.\ Corrales-Diaz)---and authored the thesis
+``Bin Packing Applications in Additive Manufacturing.'' More recent work explores
+the packing of deformable polyhedral bodies, such as tetrahedra in convex
+containers.
+
+\vspace{4pt}
+He is an active contributor to the open-source and scientific-programming
+communities (GitHub: \texttt{anedezquerra}), sharing machine-learning,
+data-visualization, and metrics tooling, and has collaborated on research and
+higher-education initiatives across Latin America, including UANL and the
+Corporación Universitaria del Meta. His scholarship is indexed on Google Scholar,
+dblp, ResearchGate, and Academia.edu. This guide brings that dual background---
+rigorous optimization research and hands-on teaching---to Retrieval-Augmented
+Generation, turning production RAG patterns into a practical, project-driven
+curriculum.}
+\end{tcolorbox}
+
+\vspace{0.3cm}
+\begin{center}
+{\color{primary}\rule{\textwidth}{1pt}}\\[0.25cm]
+{\large\color{codegray} A Comprehensive, Hands-On Academic Guide \textbullet\ \today}
+\end{center}

@@ -1,0 +1,51 @@
+\chapter{Solutions to Exercises}
+This appendix gives concise worked solutions to the end-of-chapter exercises. Practical items describe the expected result rather than reprinting full programs, which live in the companion \texttt{code/} folder.
+
+\section*{Chapter 1: The Standard RAG Baseline}
+\begin{enumerate}
+    \item Generation is conditioned on the retrieved context; if the evidence needed to answer is never retrieved, no amount of model quality can recover it---the model can only paraphrase, guess, or hallucinate. \emph{Example:} a question about a policy stored only in a document that ranks below the top-$K$ cutoff. Even a perfect LLM answers wrongly because it never sees the fact.
+    \item Printing chunks and scores exposes what the model actually received. If the answer text is absent from every retrieved chunk, the failure is upstream (chunking, embeddings, $K$, or retrieval method), not in generation. Low or uniformly poor scores confirm a retrieval miss.
+    \item A larger LLM does not fix the root cause: hallucination here stems from missing evidence, a retrieval failure. The correct fix is to improve retrieval (better chunking, hybrid search, higher-quality embeddings) and to ground the prompt in retrieved context, not to enlarge the generator.
+\end{enumerate}
+
+\section*{Chapter 2: Advanced Chunking \& Document Parsing}
+\begin{enumerate}
+    \item Structural (Markdown/HTML) chunking preserves the most useful metadata because it keeps the header path and element types, enabling section-level citation and metadata filtering that semantic or fixed splitting discards.
+    \item Token-accurate chunking usually yields a different---often smaller---chunk count than a character splitter of the same nominal size, because characters-per-token varies by content. Token sizing makes the budget exact and prevents silent context-window overflow.
+    \item Parent-child retrieval indexes small child chunks for precise matching but returns the larger parent for generation, giving both precision and context. It is unnecessary when documents are already short and self-contained.
+\end{enumerate}
+
+\section*{Chapter 3: Query Transformation \& Routing}
+\begin{enumerate}
+    \item HyDE helps when the query is short or uses different vocabulary than the source, since the hypothetical answer better matches document phrasing. It can hurt when the model's hypothetical answer is wrong or off-topic, pulling retrieval toward irrelevant regions.
+    \item Multi-query with RRF typically raises recall@5 over the raw query by covering more phrasings, at the cost of extra retrieval passes. The exercise should show the recall lift and the added latency.
+    \item The router classifies the query (e.g., by embedding similarity to route exemplars or a lightweight classifier) and directs it to the HR index or the code index; the fallback routes ambiguous queries to both and fuses results.
+\end{enumerate}
+
+\section*{Chapter 4: Re-ranking and Hybrid Search}
+\begin{enumerate}
+    \item A cross-encoder scores every (query, document) pair, so its cost scales with the candidate count. Re-ranking the whole index is prohibitively slow; retrieve a small pool with fast search first, then re-rank only that pool.
+    \item BM25 wins on exact identifiers, codes, or rare terms (e.g., an error code ``ORA-00933''); dense wins on paraphrase and synonymy (e.g., ``how do I reset my password'' matching ``credential recovery''). Each illustrates a complementary strength.
+    \item Hybrid search generally improves recall@5 over either method alone by combining keyword and semantic signals via RRF; the exercise should report the measured lift.
+\end{enumerate}
+
+\section*{Chapter 5: Graph RAG}
+\begin{enumerate}
+    \item Multi-hop questions such as ``Who leads the team that owns service X?'' are answered poorly by vector RAG because no single chunk contains the full chain, whereas a graph can traverse the relationships to connect the facts.
+    \item LLM extraction can hallucinate entities or edges not present in the source. Mitigate by constraining extraction to a schema, grounding each edge in a source span, and spot-checking a sample before trusting downstream reasoning.
+    \item Graph RAG is not justified when questions are single-hop and answerable from one passage, or when extraction and maintenance cost outweigh the accuracy gain over vector retrieval.
+\end{enumerate}
+
+\section*{Chapter 6: Agentic RAG}
+\begin{enumerate}
+    \item Unbounded loops can retry indefinitely, burning tokens, latency, and budget without converging. Bounding iterations and tool calls guarantees termination and surfaces a final, actionable failure.
+    \item A CRAG flow grades retrieved context; if relevance is low it triggers a corrective action (query rewrite or web search) and retries. When retries are exhausted, it returns a safe fallback rather than looping.
+    \item For a trivially easy query, a static chain is cheaper and faster; the agent's extra reasoning and tool calls add cost without benefit. The agent is worth it only when the accuracy gain on hard queries outweighs the overhead.
+\end{enumerate}
+
+\section*{Chapter 7: Evaluating RAG Systems}
+\begin{enumerate}
+    \item Retrieval metrics (context precision/recall) catch cases where the right evidence was not retrieved; generation metrics (faithfulness, answer relevance) catch cases where the evidence was present but ignored or misused. Separating them localizes the fault.
+    \item LLM judges can be biased or inconsistent, so raw scores may not reflect true quality. Calibrating against a small human-labeled set validates the judge and lets you interpret metrics as reliable trends.
+    \item A minimal loop runs a fixed labeled eval set (e.g., Ragas) in CI on each change and on a schedule against sampled production traffic, storing metrics over time and alerting when they regress beyond a threshold.
+\end{enumerate}

@@ -1,0 +1,52 @@
+% main.tex — master document.
+% Compile this file (not the individual chapters):
+%   latexmk -pdf main.tex
+% To draft a subset of chapters, uncomment \includeonly below.
+
+\documentclass[11pt,a4paper,oneside]{book}
+
+\input{preamble}
+
+\title{\Huge \textbf{Mastering Retrieval-Augmented Generation (RAG) in Python}\\[1em]
+\Large \textit{A Comprehensive, Hands-On Academic Guide to Senior RAG Development}}
+\author{PhD Aned Esquerra Arguelles}
+\date{\today}
+
+% Speed up drafting by building only selected chapters (auxiliary state preserved):
+% \includeonly{chapters/chapter3-query-transformation}
+
+\begin{document}
+
+\frontmatter
+\input{frontmatter/cover}
+\input{frontmatter/preface}
+
+\tableofcontents
+
+\mainmatter
+\include{chapters/chapter1-standard-baseline}
+\include{chapters/chapter2-advanced-chunking}
+\include{chapters/chapter3-query-transformation}
+\include{chapters/chapter4-post-retrieval}
+\include{chapters/chapter5-graph-rag}
+\include{chapters/chapter6-agentic-rag}
+\include{chapters/chapter7-evaluation}
+\include{chapters/chapter8-capstone}
+
+\appendix
+\include{chapters/appendix-production}
+\include{chapters/appendix-math}
+\include{chapters/appendix-solutions}
+
+\backmatter
+\input{backmatter/conclusion}
+\input{backmatter/glossary}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\printindex
+
+\input{backmatter/backcover}
+
+\end{document}

@@ -1,0 +1,69 @@
+\chapter{Mathematical Refresher}
+\index{cosine similarity}\index{dot product}\index{Euclidean distance}%
+\index{softmax}\index{norm}\index{recall"@K}%
+\begin{objectives}
+\begin{itemize}
+    \item Recall the vector-space concepts that underpin embeddings and retrieval.
+    \item Compute and interpret cosine similarity, dot product, and Euclidean distance.
+    \item Understand how softmax turns scores into a probability distribution.
+    \item Read the probability and ranking notation used throughout the book.
+\end{itemize}
+\end{objectives}
+
+This appendix collects the small amount of mathematics RAG actually requires. None of it is advanced; the goal is to make the notation in earlier chapters unambiguous.
+
+\section{Vectors and Embeddings}
+An \emph{embedding} maps a piece of text to a vector $\mathbf{v} \in \mathbb{R}^d$, where $d$ is the embedding dimension (e.g., 384, 768, or 1536). Semantically similar texts map to nearby vectors. A vector is just an ordered list of numbers:
+\[
+\mathbf{v} = (v_1, v_2, \dots, v_d).
+\]
+The \emph{norm} (length) of a vector is
+\[
+\lVert \mathbf{v} \rVert = \sqrt{\sum_{i=1}^{d} v_i^2}.
+\]
+
+\section{Similarity and Distance}
+Retrieval ranks documents by how close their embeddings are to the query embedding. Three measures appear repeatedly.
+
+\paragraph{Dot product.}
+\[
+\mathbf{a} \cdot \mathbf{b} = \sum_{i=1}^{d} a_i b_i.
+\]
+
+\paragraph{Cosine similarity.} The cosine of the angle between two vectors, ignoring their magnitudes:
+\[
+\cos(\theta) = \frac{\mathbf{a} \cdot \mathbf{b}}{\lVert \mathbf{a} \rVert \, \lVert \mathbf{b} \rVert} \in [-1, 1].
+\]
+A value near $1$ means very similar, $0$ means unrelated (orthogonal), and $-1$ means opposite. Because it normalizes by length, cosine similarity compares \emph{direction}, not magnitude---this is why it is the default for text embeddings.
+
+\paragraph{Euclidean (L2) distance.}
+\[
+d(\mathbf{a}, \mathbf{b}) = \lVert \mathbf{a} - \mathbf{b} \rVert = \sqrt{\sum_{i=1}^{d} (a_i - b_i)^2}.
+\]
+
+\begin{notebox}
+\textbf{Normalized vectors.} If embeddings are L2-normalized ($\lVert \mathbf{v} \rVert = 1$), then ranking by dot product, cosine similarity, and (descending) Euclidean distance all produce the \emph{same order}. Many vector stores normalize for exactly this reason.
+\end{notebox}
+
+\section{From Scores to Probabilities: Softmax}
+Given raw scores $z_1, \dots, z_n$, the \emph{softmax} function converts them to a probability distribution:
+\[
+p_i = \frac{e^{z_i}}{\sum_{j=1}^{n} e^{z_j}}, \qquad \sum_{i=1}^{n} p_i = 1.
+\]
+LLMs use softmax over the vocabulary to pick the next token; re-rankers can use it to turn relevance scores into normalized weights.
+
+\section{Ranking and Retrieval Notation}
+Retrieval returns the \emph{top-$K$} items: the $K$ documents with the highest similarity to the query. Common evaluation quantities:
+\begin{itemize}
+    \item \textbf{Recall@$K$:} the fraction of questions whose relevant (gold) document appears in the top $K$ results.
+    \item \textbf{Precision@$K$:} the fraction of the top $K$ results that are relevant.
+    \item \textbf{Reciprocal rank:} $1/r$, where $r$ is the rank position of the first relevant result; reciprocal rank fusion sums these across lists.
+\end{itemize}
+
+\section{Probability Basics}
+A few terms recur in evaluation and generation:
+\begin{itemize}
+    \item \textbf{Conditional probability} $P(A \mid B)$: the probability of $A$ given that $B$ holds. A language model estimates $P(\text{next token} \mid \text{context})$.
+    \item \textbf{Expectation} $\mathbb{E}[X]$: the average value of a random quantity over its distribution---e.g., expected cost per request.
+    \item \textbf{Distribution:} the set of probabilities assigned to all outcomes; softmax produces one over the vocabulary.
+\end{itemize}

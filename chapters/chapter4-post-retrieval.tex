@@ -1,0 +1,222 @@
+\chapter{Post-Retrieval: Re-ranking and Hybrid Search}
+\index{hybrid search}\index{BM25}\index{sparse retrieval}%
+\index{re-ranking}\index{cross-encoder}\index{lost in the middle}%
+\begin{objectives}
+\begin{itemize}
+    \item Explain the lost-in-the-middle phenomenon and why more retrieved chunks can hurt.
+    \item Combine sparse (BM25) and dense retrieval into a hybrid search pipeline.
+    \item Apply cross-encoder re-ranking to reorder candidates by true relevance.
+    \item Fuse multiple result lists with reciprocal rank fusion and evaluate the gain.
+\end{itemize}
+\end{objectives}
+\section{The Lost-in-the-Middle Phenomenon}
+LLMs degrade in reasoning when overloaded with long contexts. Retrieving 20 chunks might hide the answer. We solve this via \textbf{Hybrid Search} (BM25 Sparse + Dense Vectors) and \textbf{Re-ranking} (Cross-Encoders).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.7cm and 1.5cm, every node/.style={font=\footnotesize}]
+    \node[doc] (q) {Query};
+    \node[stage, above right=0.3cm and 1.5cm of q] (bm25) {BM25\\(sparse)};
+    \node[stage, below right=0.3cm and 1.5cm of q] (dense) {Dense\\(vectors)};
+    \node[stage, right=4.4cm of q, fill=primary!12] (ens) {Ensemble\\(weighted)};
+    \node[stage, right=of ens, fill=codegreen!12] (rr) {Cross-encoder\\re-rank};
+    \node[doc, right=of rr] (top) {Top 4\\chunks};
+    \draw[arrow] (q) -- (bm25);
+    \draw[arrow] (q) -- (dense);
+    \draw[arrow] (bm25) -- (ens);
+    \draw[arrow] (dense) -- (ens);
+    \draw[arrow] (ens) -- node[note, above]{$\sim$20} (rr);
+    \draw[arrow] (rr) -- (top);
+\end{tikzpicture}
+\caption{Hybrid retrieval then re-ranking: sparse and dense candidates are ensembled, over-retrieved, then a cross-encoder re-scores them down to the best few.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=1.1cm, y=0.55cm, every node/.style={font=\scriptsize}]
+    % attention "U" curve: high at edges, low in middle
+    \draw[->, codegray] (0,0) -- (7,0) node[right]{position in context};
+    \draw[->, codegray] (0,0) -- (0,4) node[above]{recall};
+    \draw[primary, very thick] (0.3,3.4) .. controls (2.5,0.4) and (4,0.4) .. (6.5,3.4);
+    \node[note, text=primary] at (3.4,0.9) {``lost in the middle''};
+    \node[note] at (0.9,3.9) {start}; \node[note] at (6,3.9) {end};
+\end{tikzpicture}
+\caption{Relevant chunks placed in the middle of a long context are recalled least; re-ranking and ordering put the best evidence at the edges.}
+\end{figure}
+
+\section{Mini-Project 4.1: Hybrid Search + Cohere Re-ranker}
+\textbf{Objective:} Combine BM25 keyword search with Dense vector search, and re-rank the top 20 candidates down to the best 5 using Cohere.
+
+\begin{lstlisting}
+from langchain.retrievers import EnsembleRetriever
+from langchain_community.retrievers import BM25Retriever
+from langchain.retrievers.contextual_compression import ContextualCompressionRetriever
+from langchain_cohere import CohereRerank
+
+# 1. Hybrid Search
+bm25_retriever = BM25Retriever.from_documents(docs)
+bm25_retriever.k = 10
+
+faiss_retriever = vectorstore.as_retriever(search_kwargs={"k": 10})
+
+ensemble_retriever = EnsembleRetriever(
+    retrievers=[bm25_retriever, faiss_retriever], weights=[0.5, 0.5]
+)
+
+# 2. Re-Ranking
+compressor = CohereRerank(cohere_api_key="...", top_n=4)
+compression_retriever = ContextualCompressionRetriever(
+    base_compressor=compressor, base_retriever=ensemble_retriever
+)
+
+best_docs = compression_retriever.invoke("Tell me about the Q3 financial anomalies.")
+\end{lstlisting}
+
+\section{The Python Toolchain and Prerequisites}
+Post-retrieval adds a sparse retriever and a re-ranking model to the stack.
+
+\subsection{Prerequisites}
+\begin{itemize}
+    \item \textbf{Working dense retrieval:} hybrid search fuses a dense retriever (Chapters 1--2) with a sparse one.
+    \item \textbf{Sparse retrieval intuition:} understand BM25/TF-IDF and why lexical matching complements embeddings.
+    \item \textbf{Bi-encoder vs.\ cross-encoder:} know that embeddings score query and document independently, while a cross-encoder scores them \emph{jointly} for higher accuracy at higher cost.
+    \item \textbf{The lost-in-the-middle effect:} the core motivation for re-ranking and context ordering.
+\end{itemize}
+
+\subsection{Library-by-Library Reference}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{3.6cm}p{4.3cm}p{4cm}@{}}
+\toprule
+\textbf{Library} & \textbf{Role in this chapter} & \textbf{Alternatives} \\
+\midrule
+\texttt{rank\_bm25} & sparse BM25 scoring behind \texttt{BM25Retriever} & Elasticsearch/OpenSearch, Tantivy \\
+\texttt{langchain} & \texttt{EnsembleRetriever}, \texttt{ContextualCompressionRetriever} & custom fusion + filter \\
+\texttt{langchain-cohere} & \texttt{CohereRerank} cross-encoder & FlashRank, sentence-transformers CrossEncoder, Jina/Voyage rerankers \\
+\texttt{langchain-community} & \texttt{BM25Retriever} wrapper & direct \texttt{rank\_bm25} \\
+\bottomrule
+\end{tabular}
+\caption{Chapter 4 toolchain.}
+\end{table}
+
+\textbf{\texttt{rank\_bm25}} provides the classic lexical score; \emph{alternatives} at scale are full-text engines like Elasticsearch. \textbf{Re-rankers} are cross-encoders that read query and passage together---far more accurate than embedding similarity but too slow to run over the whole corpus, hence the ``over-retrieve then re-rank'' pattern. \emph{Alternatives to Cohere} include the local \texttt{FlashRank}, a \texttt{sentence-transformers} \texttt{CrossEncoder}, or Jina/Voyage APIs---swap the compressor, keep the pipeline.
+
+\section{Further Mini-Projects}
+Mini-Project 4.1 uses a hosted re-ranker. These extensions vary the retrieval and ranking components.
+
+\subsection{Mini-Project 4.2: A Local, Free Re-ranker (FlashRank)}
+\textbf{Objective:} Re-rank without a paid API using a small local cross-encoder.
+\begin{lstlisting}
+# pip install flashrank
+from langchain.retrievers.contextual_compression import ContextualCompressionRetriever
+from langchain_community.document_compressors import FlashrankRerank
+
+compressor = FlashrankRerank(top_n=4)
+reranked = ContextualCompressionRetriever(
+    base_compressor=compressor, base_retriever=ensemble_retriever
+)
+docs = reranked.invoke("What caused the Q3 anomalies?")
+\end{lstlisting}
+\textbf{Key idea:} re-ranking quality is available locally---no vendor lock-in required.
+
+\subsection{Mini-Project 4.3: Tuning the Hybrid Weight}
+\textbf{Objective:} Sweep the dense/sparse mix and pick the weighting that maximizes retrieval quality on your data.
+\begin{lstlisting}
+for w in [0.2, 0.4, 0.6, 0.8]:
+    ens = EnsembleRetriever(
+        retrievers=[bm25_retriever, faiss_retriever], weights=[w, 1 - w]
+    )
+    print(w, round(hit_rate(ens, labeled_pairs), 3))  # hit_rate from Ch.2
+\end{lstlisting}
+\textbf{Key idea:} the optimal sparse/dense balance is corpus-specific; keyword-heavy domains favor BM25.
+
+\subsection{Mini-Project 4.4: Contextual Compression (Extractive Filtering)}
+\textbf{Objective:} Shrink each retrieved chunk to only the sentences relevant to the query, cutting noise and tokens.
+\begin{lstlisting}
+from langchain.retrievers.document_compressors import LLMChainExtractor
+
+compressor = LLMChainExtractor.from_llm(llm)
+compressed = ContextualCompressionRetriever(
+    base_compressor=compressor, base_retriever=faiss_retriever
+)
+docs = compressed.invoke("What is the escalation path for outages?")
+\end{lstlisting}
+\textbf{Key idea:} directly attacks lost-in-the-middle by reducing how much irrelevant text reaches the LLM.
+
+\subsection{Mini-Project 4.5: Reordering for Long Context}
+\textbf{Objective:} Combat lost-in-the-middle by placing the highest-ranked chunks at the start and end of the prompt.
+\begin{lstlisting}
+from langchain_community.document_transformers import LongContextReorder
+
+reordering = LongContextReorder()
+reordered_docs = reordering.transform_documents(ranked_docs)  # best items to the edges
+\end{lstlisting}
+\textbf{Key idea:} ordering is free and exploits how LLMs actually attend to long inputs.
+
+\subsection{Mini-Project 4.6: Measuring Re-ranking Lift}
+\textbf{Objective:} Prove re-ranking helps by comparing retrieval quality with and without it.
+\begin{lstlisting}
+base = ensemble_retriever
+reranked = ContextualCompressionRetriever(base_compressor=compressor, base_retriever=base)
+
+print("no rerank:", round(hit_rate(base, labeled_pairs), 3))
+print("rerank:   ", round(hit_rate(reranked, labeled_pairs), 3))
+\end{lstlisting}
+\textbf{Key idea:} re-ranking adds latency and cost; justify it with a measured quality gain.
+
+\section{Interview Q\&A: Solidify Your Understanding}
+\subsection{Post-Retrieval Optimization}
+\begin{enumerate}
+    \item \textbf{Q: Why combine sparse and dense retrieval instead of picking one?}\\
+    A: Dense captures meaning but misses exact tokens (IDs, names, codes); sparse nails exact terms but not paraphrases. Hybrid search covers both failure modes.
+    \item \textbf{Q: Explain the difference between a bi-encoder and a cross-encoder.}\\
+    A: A bi-encoder embeds query and document separately, enabling fast ANN search but coarse scoring. A cross-encoder processes the pair jointly for accurate relevance, but cannot be pre-indexed---so it is used only to re-rank a small candidate set.
+    \item \textbf{Q: Why over-retrieve (e.g., 20) then re-rank to a few?}\\
+    A: The cheap retriever maximizes recall into a candidate pool; the expensive cross-encoder maximizes precision on that small pool. Running the cross-encoder over the whole corpus would be prohibitively slow.
+    \item \textbf{Q: What is lost-in-the-middle and which techniques address it?}\\
+    A: LLMs under-attend to the middle of long contexts. Address it with re-ranking (fewer, better chunks), contextual compression (less text), and reordering (best chunks at the edges).
+    \item \textbf{Q: How do you choose the dense/sparse ensemble weights?}\\
+    A: Empirically---sweep the weight and measure retrieval quality on a labeled set. Keyword-heavy corpora lean sparse; conceptual corpora lean dense.
+    \item \textbf{Q: When is re-ranking not worth it?}\\
+    A: When retrieval is already precise, latency budgets are tight, or the measured lift is negligible. Every stage must earn its cost.
+\end{enumerate}
+
+\section{Choosing a Retrieval Strategy}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{2.8cm}p{4.6cm}p{4.6cm}@{}}
+\toprule
+\textbf{Method} & \textbf{Strength} & \textbf{Weakness} \\
+\midrule
+Sparse (BM25) & Exact keyword / rare-term match; cheap, no model & Misses paraphrase and synonyms \\
+Dense (vectors) & Captures semantic similarity & Misses exact IDs, codes, rare terms \\
+Hybrid (BM25 + dense) & Combines both via rank fusion & Two indices to maintain \\
+Cross-encoder re-rank & Highest precision on the top candidates & Slow; must run on a small candidate set \\
+\bottomrule
+\end{tabular}
+\caption{Trade-offs among retrieval strategies. Hybrid retrieval plus a cross-encoder re-ranker on a small candidate set is a strong default.}
+\end{table}
+
+\begin{pitfall}
+\textbf{Re-ranking the wrong set.} A cross-encoder scores every (query, chunk) pair, so running it over hundreds of candidates is slow and expensive. Retrieve a small candidate pool (e.g., top 20--50) with fast hybrid search, then re-rank only that pool.
+\end{pitfall}
+
+\section{Further Reading}
+The lost-in-the-middle effect is documented by Liu et al.~\cite{liu2024lostmiddle}. Sparse retrieval builds on BM25~\cite{robertson2009bm25}; late-interaction re-ranking is explored in ColBERT~\cite{khattab2020colbert}, and hybrid lists are fused with reciprocal rank fusion~\cite{cormack2009rrf}.
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item Hybrid search fuses lexical and semantic recall; re-ranking converts recall into precision.
+    \item Cross-encoders are accurate but expensive---use them only to re-rank a small over-retrieved pool.
+    \item Compression and reordering directly mitigate lost-in-the-middle.
+    \item Weights, top-$n$, and whether to re-rank at all are empirical choices---measure them.
+\end{itemize}
+
+\section{Exercises}
+\begin{enumerate}
+    \item \textbf{(Conceptual)} Why should a cross-encoder re-rank only a small candidate pool rather than the entire index?
+    \item \textbf{(Practical)} Construct one query for which BM25 outperforms dense retrieval and one for which dense wins. Explain each result.
+    \item \textbf{(Design)} Add hybrid search (BM25 + dense with RRF) to your Chapter~1 baseline and report the change in recall@5.
+\end{enumerate}

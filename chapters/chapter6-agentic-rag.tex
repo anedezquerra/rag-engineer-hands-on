@@ -1,0 +1,236 @@
+\chapter{Agentic RAG: Tool-Calling \& LangGraph}
+\index{Agentic RAG}\index{LangGraph}\index{Self-RAG}%
+\index{Corrective RAG}\index{ReAct}\index{tool calling}%
+\begin{objectives}
+\begin{itemize}
+    \item Explain how agentic RAG turns a static chain into a cyclic, self-correcting loop.
+    \item Build tool-calling agents that rewrite queries and call external APIs with LangGraph.
+    \item Implement self-reflective patterns such as Self-RAG and Corrective RAG (CRAG).
+    \item Balance agent autonomy against latency, cost, and reliability.
+\end{itemize}
+\end{objectives}
+\section{From Static Chains to Cyclic Agents}
+Agentic RAG converts the pipeline into an autonomous loop. If the retrieval is poor, the agent rewrites the query. If the answer needs external data, the agent calls an API.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.1cm and 1.6cm, every node/.style={font=\footnotesize},
+    dec/.style={diamond, aspect=2, draw=primary, thick, fill=primary!12, align=center, font=\scriptsize, inner sep=1pt}]
+    \node[stage] (retr) {Retrieve};
+    \node[dec, right=of retr] (grade) {relevant?};
+    \node[stage, right=2cm of grade] (gen) {Generate};
+    \node[dec, right=of gen] (check) {grounded?};
+    \node[doc, right=1.6cm of check] (out) {Answer};
+    \node[stage, below=1.2cm of grade, fill=backcolour] (rewrite) {Rewrite\\query};
+    \draw[arrow] (retr) -- (grade);
+    \draw[arrow] (grade) -- node[note, above]{yes} (gen);
+    \draw[arrow] (grade) -- node[note, right]{no} (rewrite);
+    \draw[arrow] (rewrite) -| (retr);
+    \draw[arrow] (gen) -- (check);
+    \draw[arrow] (check) -- node[note, above]{yes} (out);
+    \draw[arrow] (check) |- node[note, near start, right]{no} (rewrite);
+\end{tikzpicture}
+\caption{A self-reflective agent loop: grade retrieved docs, regenerate or rewrite the query on failure, and only emit an answer once it is both relevant and grounded.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.9cm, every node/.style={font=\scriptsize}]
+    \node[stage] (a) {Static chain};
+    \node[note, right=0.4cm of a] {fixed steps, one pass};
+    \node[stage, below=1cm of a, fill=primary!12] (b) {Agent};
+    \node[note, right=0.4cm of b] {decides steps, loops, calls tools, self-corrects};
+    \draw[arrow] (a) -- node[note, right]{add control flow} (b);
+\end{tikzpicture}
+\caption{Agentic RAG replaces a fixed chain with a controller that chooses actions dynamically.}
+\end{figure}
+
+\section{Mini-Project 6.1: Self-Reflective RAG Agent}
+\textbf{Objective:} Build a LangGraph agent that evaluates its own retrieved context and generation, looping until it achieves a high-quality answer.
+
+\begin{lstlisting}
+from langgraph.graph import END, StateGraph
+from typing import Dict, TypedDict
+
+class GraphState(TypedDict):
+    question: str
+    generation: str
+    documents: list
+
+def retrieve(state):
+    docs = retriever.invoke(state["question"])
+    return {"documents": docs, "question": state["question"]}
+
+def grade_documents(state):
+    # LLM grades relevance. If irrelevant, rewrite query.
+    return state # simplified
+
+def generate(state):
+    res = rag_chain.invoke({"context": state["documents"], "question": state["question"]})
+    return {"generation": res}
+
+# Build Graph
+workflow = StateGraph(GraphState)
+workflow.add_node("retrieve", retrieve)
+workflow.add_node("grade_documents", grade_documents)
+workflow.add_node("generate", generate)
+
+workflow.set_entry_point("retrieve")
+workflow.add_edge("retrieve", "grade_documents")
+workflow.add_edge("grade_documents", "generate")
+workflow.add_edge("generate", END)
+
+app = workflow.compile()
+\end{lstlisting}
+
+\section{The Python Toolchain and Prerequisites}
+Agentic RAG is about control flow, so the key dependency is a graph-based orchestration library.
+
+\subsection{Prerequisites}
+\begin{itemize}
+    \item \textbf{State machines / graphs:} think in terms of nodes (steps), edges (transitions), and conditional edges (branches)---LangGraph models the agent as a cyclic graph.
+    \item \textbf{Typed state:} the shared state is a \texttt{TypedDict}; comfort with Python typing helps.
+    \item \textbf{All prior chapters:} an agent orchestrates retrieval, grading, rewriting, and generation---the tools it calls come from Chapters 1--5.
+    \item \textbf{Tool calling:} agents act by invoking tools; understand structured tool calls (Chapter 3).
+\end{itemize}
+
+\subsection{Library-by-Library Reference}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{3.4cm}p{4.6cm}p{3.9cm}@{}}
+\toprule
+\textbf{Library} & \textbf{Role in this chapter} & \textbf{Alternatives} \\
+\midrule
+\texttt{langgraph} & cyclic, stateful agent graphs with checkpoints & LangChain AgentExecutor, custom loop \\
+\texttt{langchain-core} & tools, messages, structured grading & raw API \\
+\texttt{langgraph-checkpoint} & persistence of agent state across turns & custom state store \\
+\texttt{typing} (stdlib) & \texttt{TypedDict} state definition & Pydantic state models \\
+\bottomrule
+\end{tabular}
+\caption{Chapter 6 toolchain.}
+\end{table}
+
+\textbf{\texttt{langgraph}} is the core addition: unlike a linear chain it supports cycles, conditional branching, and persisted state, which is exactly what self-correction needs. \emph{Alternatives} include LangChain's older \texttt{AgentExecutor}, CrewAI or AutoGen for multi-agent setups, or a hand-rolled \texttt{while} loop---but you then reinvent state management, retries, and checkpointing. Checkpointers let an agent pause, resume, and support human-in-the-loop review.
+
+\section{Further Mini-Projects}
+Mini-Project 6.1 sketches the loop. These extensions flesh out the reflective behaviors.
+
+\subsection{Mini-Project 6.2: LLM-as-Grader for Document Relevance}
+\textbf{Objective:} Replace the placeholder grader with a structured LLM call that labels each retrieved chunk relevant or not.
+\begin{lstlisting}
+from pydantic import BaseModel, Field
+
+class Grade(BaseModel):
+    relevant: bool = Field(description="Is this document relevant to the question?")
+
+grader = llm.with_structured_output(Grade)
+
+def grade_documents(state):
+    kept = [d for d in state["documents"]
+            if grader.invoke(f"Q: {state['question']}\nDoc: {d.page_content}").relevant]
+    return {"documents": kept, "question": state["question"]}
+\end{lstlisting}
+\textbf{Key idea:} filtering irrelevant chunks before generation is the single biggest quality lever in an agentic loop.
+
+\subsection{Mini-Project 6.3: Conditional Query Rewriting}
+\textbf{Objective:} Add a real conditional edge---if no relevant docs survive grading, rewrite the query and retry.
+\begin{lstlisting}
+def decide(state):
+    return "rewrite" if len(state["documents"]) == 0 else "generate"
+
+workflow.add_conditional_edges("grade_documents", decide,
+                               {"rewrite": "rewrite_query", "generate": "generate"})
+workflow.add_edge("rewrite_query", "retrieve")  # loop back
+\end{lstlisting}
+\textbf{Key idea:} conditional edges are what turn a chain into an agent that reacts to its own results.
+
+\subsection{Mini-Project 6.4: Hallucination \& Answer Grading (Self-RAG)}
+\textbf{Objective:} After generation, verify the answer is grounded in context and actually addresses the question; regenerate otherwise.
+\begin{lstlisting}
+class AnswerCheck(BaseModel):
+    grounded: bool = Field(description="Is the answer supported by the context?")
+    addresses: bool = Field(description="Does it answer the question?")
+
+checker = llm.with_structured_output(AnswerCheck)
+
+def verify(state):
+    res = checker.invoke(f"Context: {state['documents']}\nAnswer: {state['generation']}")
+    return "end" if res.grounded and res.addresses else "regenerate"
+\end{lstlisting}
+\textbf{Key idea:} a post-generation check catches hallucinations before they reach the user.
+
+\subsection{Mini-Project 6.5: Corrective RAG with Web Fallback}
+\textbf{Objective:} When internal retrieval is weak, fall back to web search before answering (CRAG).
+\begin{lstlisting}
+# pip install langchain-community  (Tavily/DuckDuckGo tools)
+from langchain_community.tools import TavilySearchResults
+
+web_search = TavilySearchResults(k=3)
+
+def corrective(state):
+    if not state["documents"]:                      # graded empty -> go external
+        hits = web_search.invoke(state["question"])
+        return {"documents": hits, "question": state["question"]}
+    return state
+\end{lstlisting}
+\textbf{Key idea:} corrective RAG degrades gracefully instead of confidently answering from missing evidence.
+
+\subsection{Mini-Project 6.6: A Tool-Using ReAct Agent}
+\textbf{Objective:} Give the agent multiple tools (retriever + calculator + web) and let it decide which to call.
+\begin{lstlisting}
+from langgraph.prebuilt import create_react_agent
+from langchain_core.tools import tool
+
+@tool
+def search_docs(query: str) -> str:
+    """Search the internal knowledge base."""
+    return "\n".join(d.page_content for d in retriever.invoke(query))
+
+agent = create_react_agent(llm, tools=[search_docs, web_search])
+agent.invoke({"messages": [("user", "Compare our refund policy to the industry norm.")]})
+\end{lstlisting}
+\textbf{Key idea:} with several tools the agent plans a solution path rather than following a fixed script.
+
+\section{Interview Q\&A: Solidify Your Understanding}
+\subsection{Agentic RAG}
+\begin{enumerate}
+    \item \textbf{Q: What distinguishes agentic RAG from a static chain?}\\
+    A: A chain runs fixed steps once; an agent decides which steps to take, can loop, call tools, and self-correct based on intermediate results---trading determinism for adaptability.
+    \item \textbf{Q: Why use LangGraph instead of a plain loop or AgentExecutor?}\\
+    A: It models the agent as a cyclic graph with typed state, conditional edges, and checkpointing, giving structured control flow, persistence, and human-in-the-loop support you would otherwise hand-build.
+    \item \textbf{Q: What does the ``reflection'' in a self-reflective agent actually check?}\\
+    A: Typically two things: document relevance (grade retrieved chunks) and generation quality (is the answer grounded and does it address the question), looping back to retrieve/rewrite/regenerate on failure.
+    \item \textbf{Q: What is Corrective RAG (CRAG)?}\\
+    A: A pattern that grades retrieval and, when confidence is low, falls back to an alternative source such as web search before generating---avoiding confident answers from missing evidence.
+    \item \textbf{Q: What are the main risks of agentic loops in production?}\\
+    A: Unbounded loops, latency and cost blow-ups, and compounding errors. Mitigate with max-iteration caps, timeouts, tracing, and evaluation.
+    \item \textbf{Q: How do you keep an agent from looping forever?}\\
+    A: Enforce a step/recursion limit, track visited states, and add a terminal fallback (e.g., ``answer with best effort and flag low confidence'').
+\end{enumerate}
+
+\begin{pitfall}
+\textbf{Unbounded loops.} An agent that can rewrite queries and retry may loop indefinitely, burning tokens and latency. Always cap the number of iterations and tool calls, and surface the final failure instead of retrying forever (see the Production appendix).
+\end{pitfall}
+
+\begin{tipbox}
+\textbf{Measure it.} Track per-request agent steps, tool calls, and total cost alongside answer quality. An agentic pipeline is only worth its overhead if the accuracy gain outweighs the extra latency and spend versus a static chain.
+\end{tipbox}
+
+\section{Further Reading}
+Self-reflective retrieval is introduced in Self-RAG~\cite{asai2023selfrag} and Corrective RAG~\cite{yan2024crag}. The ReAct paradigm~\cite{yao2023react} interleaves reasoning and tool use, while Adaptive-RAG~\cite{jeong2024adaptiverag} routes queries by complexity.
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item Agentic RAG adds control flow: grading, branching, tool use, and self-correction over a cyclic graph.
+    \item Grading retrieved documents and verifying generations are the highest-value reflective steps.
+    \item Corrective fallback (e.g., web search) makes systems degrade gracefully.
+    \item Bound the loop---iteration caps, timeouts, and tracing are mandatory in production.
+\end{itemize}
+
+\section{Exercises}
+\begin{enumerate}
+    \item \textbf{(Conceptual)} Why must agent loops be explicitly bounded? Describe the failure mode of an unbounded loop.
+    \item \textbf{(Practical)} Sketch a Corrective RAG (CRAG) flow: what condition triggers a retrieval retry, and what happens when retries are exhausted?
+    \item \textbf{(Design)} Compare the expected cost and latency of an agentic pipeline versus a static chain for a trivially easy query. When is the agent worth it?
+\end{enumerate}

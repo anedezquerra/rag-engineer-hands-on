@@ -1,0 +1,17 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- Secrets: never commit the real .env (the sample .env is intentionally kept) ---
+# If you place real keys in .env, rename this to ignore it.
+# .env
+
+# --- Generated artifacts ---
+faiss_index/
+capstone/_index/
+chroma_db/
+*.html
+eval_set.csv
+sample_handbook.pdf
